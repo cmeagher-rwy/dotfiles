@@ -96,19 +96,32 @@ Credentials are `sbx` custom secrets scoped to one sandbox and resolved on Windo
 **Files:**
 - Create: `D:\Projects\tmp\repos\credentials-trial\README.md` and `~/projects/tmp/repos/credentials-trial/README.md`. Each is a one-paragraph note on what the folder is for, plus the non-secret IDs the trial uses (Cloudflare account and zone IDs, Storyblok space ID), filled in later.
 
-- [ ] **Step 1: Claude creates both folders**, runs `git init` in each, and adds the README. Undo: delete the folders.
-- [ ] **Step 2: Claude starts a shell sandbox on the Windows folder:** `sbx run --name credentials-trial-ro shell D:\Projects\tmp\repos\credentials-trial`. Inside it, Claude records the results of:
+- [x] **Step 1: Claude creates both folders**, runs `git init` in each, and adds the README. Undo: delete the folders.
+- [x] **Step 2: Claude starts a shell sandbox on the Windows folder:** `sbx create --name credentials-trial-ro shell D:\Projects\tmp\repos\credentials-trial`, then runs each check with `sbx exec credentials-trial-ro …`. (`sbx run` attaches a terminal, which Claude's shell doesn't have. `sbx create` makes the same sandbox without attaching.) Inside it, Claude records the results of:
   - `command -v curl jq git az op`
   - `ls /mnt/c ~/.azure ~/.config/op 2>&1`
   - `env | cut -d= -f1 | sort`
   - `curl -s -o /dev/null -w '%{http_code}' https://example.org`
 
   Expected: no `az` or `op`, none of those folders, no host credentials among the variable names. `example.org` is blocked, and a request is queued in `sbx policy approval ls`; Claude dismisses it with `sbx policy approval respond network:<ID> --option dismiss`.
-- [ ] **Step 3: Claude checks the folder is shared both ways:** a file written in the sandbox appears in Windows, and one written in Windows appears in the sandbox. Record any change to line endings or file permissions. Delete both files afterwards.
-- [ ] **Step 4: Claude tests the WSL folder (Review Focus 5):**
+
+  **Found (2026-11-25):**
+  - `curl`, `jq` and `git` are present, and `az` and `op` aren't. `/mnt/c`, `~/.azure` and `~/.config/op` don't exist. The user is `agent`, and the workspace is mounted at `/d/Projects/tmp/repos/credentials-trial`.
+  - `example.org` returned 403. It was queued in `sbx policy approval ls` ("no matching allow rule (default deny)"), and Claude dismissed it. The same request from a later sandbox with the same name reappeared under the same approval ID.
+  - The variable names hold no host credentials, but `sbx` sets some of its own: the proxy (`HTTP(S)_PROXY`, `NO_PROXY`, CA certificate paths and `PROXY_CA_CERT_B64`), `MCP_GATEWAY_URL` and `MCP_SENTINEL_TOKEN_NAME=proxy-managed`, a git `include.path` to `/home/agent/.gitconf…`, and **`GH_TOKEN`**. `GH_TOKEN` is 40 characters starting `gho_sbx`, so it looks like an `sbx` placeholder, and `sbx secret ls` shows no stored secret. **Unverified:** what, if anything, the proxy swaps it for. The developer signed in to Docker with a GitHub account tied to their work email. Docker's docs (credentials page, 2026-11-25) list a built-in `github` service: `GH_TOKEN` and `GITHUB_TOKEN` hold a placeholder, and the proxy adds the stored `github` secret for `api.github.com`, `github.com`, `raw.githubusercontent.com`, `gist.github.com`, `copilot.github.com` and `api.githubcopilot.com`. The docs also say "No credentials are available to the sandbox unless you provide them". They don't mention a `gho_sbx` value, or say whether the Docker sign-in supplies a GitHub credential. **Tested (2026-11-25, with the developer's approval):** `curl -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/rate_limit` from inside the sandbox returned HTTP 401 "Bad credentials". The request reached GitHub, since `api.github.com` is on the balanced allow list, and nothing was queued. GitHub rejected the token, so the proxy added no real credential. With no `github` secret stored, `GH_TOKEN` is an inert placeholder, and the Docker sign-in doesn't give sandboxes GitHub access.
+- [x] **Step 3: Claude checks the folder is shared both ways:** a file written in the sandbox appears in Windows, and one written in Windows appears in the sandbox. Record any change to line endings or file permissions. Delete both files afterwards.
+  - **Found (2026-11-25):** files pass both ways, and line endings pass through unchanged (LF from the sandbox, CRLF from PowerShell's `Set-Content`). Windows-side files show as `rwxrwxrwx` inside the sandbox, while a `chmod 755` made inside the sandbox showed as 755 there. The sandbox's clock matches the host's.
+- [x] **Step 4: Claude tests the WSL folder (Review Focus 5):**
   - Run `sbx rm credentials-trial-ro`, then repeat Steps 2 and 3 with the path `\\wsl.localhost\Debian\home\<user>\projects\tmp\repos\credentials-trial`, started from PowerShell and then from a WSL shell (`sbx.exe`).
   - If direct mode fails, try `--clone` with the `safe.directory` fix from the `sbx` troubleshooting page, and record which works.
   - The later tasks use whichever folder works, the WSL one by preference. Undo for each sandbox: `sbx rm <name>`.
+  - **Found (2026-11-25):** direct mode works on the WSL folder, so clone mode wasn't needed.
+    - From PowerShell, the `\\wsl.localhost\…` path works. From a WSL shell, `sbx.exe create … shell .` in the WSL folder works too: `sbx` resolves `.` to the same `\\wsl.localhost\…` path. Inside, it's mounted at `/wsl.localhost/Debian/home/<user>/…`.
+    - Files pass both ways, line endings pass through unchanged, and `git status` works inside.
+    - **Permissions:** every file shows as `rwxrwxrwx` inside the sandbox, and `chmod` there has no effect. Files the sandbox creates appear in WSL as `rw-r--r--`, and a `chmod 600` made in WSL is kept on the WSL side. The repo has `core.filemode=true`. **Confirmed (2026-11-25, the developer agreed to a commit in the test repo):** with `README.md` committed in WSL as mode 100644 and WSL's `git status` clean, `git status` inside the sandbox shows ` M README.md`, and `git diff` shows `old mode 100644` / `new mode 100755`. With `git -c core.filemode=false status`, it's clean. In a real repo, then, an agent's `git status` and `git diff` would list every file as changed, and `git add -A` would commit every file as executable. How a real project avoids that is a question for Task 8. (A repo's own `core.filemode` beats the sandbox's global git config, so the fix has to be in the repo or on git's command line.)
+    - `ls -l` inside the sandbox prints `Input/output error` for each entry on this mount (it still lists them). The likely cause is ACL or extended-attribute lookups failing; that isn't verified.
+    - Starting a sandbox from a WSL shell needs the path passed carefully: in bash, `"\\wsl.localhost…"` in double quotes loses a backslash, and PowerShell won't run an unsigned `.ps1` from a WSL path. Running `sbx.exe` from inside the folder with `.` avoids both.
+    - Later tasks use the WSL folder, and `credentials-trial-ro` is left on it. It stopped by itself within a minute of the last command, and `sbx exec` starts it again.
 
 ### Task 3: Read-only Cloudflare credentials
 
@@ -221,7 +234,7 @@ Credentials are `sbx` custom secrets scoped to one sandbox and resolved on Windo
   - the answer to each Review Focus line
   - what worked from Windows and from WSL, and from herdr
   - what an agent could still do, including the risk of running one outside a sandbox: once 1Password has approved `wslhost` for CLI access, any WSL process may be able to read the developer's vaults with `op.exe` (Addenda, 2026-11-25)
-  - what a real project's set-up would look like, as commands, including how it pushes to git with SSH agent forwarding off (a token scoped to one repo as an `sbx` secret over HTTPS, or the developer pushing from outside the sandbox)
+  - what a real project's set-up would look like, as commands, including how it stops git inside the sandbox seeing every file on a WSL folder as executable (Task 2 Step 4), and how it pushes to git with SSH agent forwarding off (a token scoped to one repo as an `sbx` secret over HTTPS, or the developer pushing from outside the sandbox)
   - whether fnox or varlock still has a place
   - what the macOS colleague should test
 - [ ] **Step 2: List what was deferred** during the trial, for the developer to decide on.
@@ -252,6 +265,10 @@ Checked on 2026-11-25 (Task 0):
 | 1Password: `wslhost` approved for CLI access (2026-11-25) | developer | lapses by itself, or lock 1Password |
 | `sbx policy init balanced` (2026-11-25) | developer | `sbx policy reset --force` |
 | `sbx settings set ssh.agentForwardingEnabled false`, then `sbx daemon restart` (2026-11-25) | developer | `sbx settings set ssh.agentForwardingEnabled true`, then `sbx daemon restart` |
+| Test folders `D:\Projects\tmp\repos\credentials-trial` and `~/projects/tmp/repos/credentials-trial` created, each with `git init` and a `README.md` (2026-11-25) | Claude | delete the folders |
+| `sbx` shell image pulled (2026-11-25) | Claude | removed by `sbx reset`, or kept: it's a cache |
+| Test repo in WSL: `README.md` committed (`3d1ef82`, author `credentials trial <trial@example.invalid>`), with the developer's agreement (2026-11-25) | Claude | delete the folder, or `rm -rf .git && git init` |
+| Sandbox `credentials-trial-ro` (shell) on the WSL folder, created from a WSL shell; the earlier ones on the Windows folder and from PowerShell were removed (2026-11-25) | Claude | `sbx rm credentials-trial-ro` |
 
 ## Result
 
