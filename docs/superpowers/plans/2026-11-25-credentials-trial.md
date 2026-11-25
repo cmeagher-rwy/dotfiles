@@ -1,0 +1,245 @@
+# Per-project agent credentials trial (Docker Sandboxes + 1Password) Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task, together with workflow:changing-a-live-system. Steps use checkbox (`- [ ]`) syntax for tracking. Many steps are the developer's: give one instruction, wait for "done", then check.
+
+**Goal:** Find out, in a throwaway test project, whether Docker Sandboxes (`sbx`) with the developer's 1Password Employee vault can do three things on Windows and WSL. First, give a coding agent read-only credentials scoped to one project by default. Second, give it write credentials only for a session the developer deliberately starts. Third, keep it away from the developer's own logins.
+
+**Architecture:** `sbx` runs natively on Windows and starts each agent in a microVM that sees only the project folder. Each project gets two named sandboxes on the same folder:
+- `<project>-ro` holds read-only credentials and is the default.
+- `<project>-rw` holds write credentials, and is created for a write session and removed afterwards.
+
+Credentials are `sbx` custom secrets scoped to one sandbox and resolved on Windows from Employee-vault items (`--ref 'op://…'`). The agent sees a placeholder, and the `sbx` proxy on Windows swaps in the real value in request headers to the hosts listed. Outbound traffic is limited to allowed domains.
+
+**Tech Stack:** Docker Sandboxes `sbx` (0.54.x, https://docs.docker.com/ai/sandboxes/), Windows Hypervisor Platform, 1Password desktop app and CLI for Windows, Cloudflare API tokens, Storyblok tokens, Claude Code, `curl`.
+
+**Spec:** none written. The decisions below were made in conversation on 2026-11-25 and are the spec. The sandbox comparison is in `docs/superpowers/plans/2026-11-25-agent-sandbox-survey.md`.
+
+## Decisions
+
+- **Docker Sandboxes (`sbx`) is the sandbox and the credential broker (2026-11-25; supersedes fnox `activate` and profiles with age-encrypted read-only credentials).** It was the only candidate in the survey that meets every requirement on Windows and macOS: a VM boundary, domain allowlists, credentials added by a proxy, and approval from outside. It's free for local use, including commercial use, and needs neither Docker Desktop nor a subscription.
+- **Writes are approved once per session, not per command:**
+  - The developer starts a write session deliberately by creating the `-rw` sandbox, and removes it when done.
+  - Write tokens are short-lived, with an expiry set on each token.
+  - **Supersedes:** approval of each command through Windows Hello, which was in the first version of this plan.
+  - **Why:** it follows the just-in-time, task-scoped guidance for agent credentials.
+- **Both credential sets live in the Employee vault (supersedes age-encrypted read-only credentials):** `sbx` resolves them on Windows, so there's no key file on disk for an agent to read. Service accounts can't read Employee vaults, and on this machine the developer can only use their Employee vault, so resolution uses the desktop app sign-in. Per-project shared vaults and service accounts would be a team decision for the company's 1Password admins.
+- **fnox isn't part of this trial.** Whether it's still needed is decided after it, alongside varlock. It may still help for CLIs the developer runs outside a sandbox, and for short-lived Cloudflare tokens (`--command 'fnox …'` could feed `sbx`).
+- **Why not Executor:** it can't hand credentials to CLI tools or tie them to a project folder, and it's in beta. It remains an option for MCP and API tools if they turn out to be the gap.
+- **Why not `op run` on its own:** in WSL, `op` has to be the Windows `op.exe`, and `op.exe run -- <cmd>` would start a Windows process rather than a Linux one.
+- **Storyblok uses two management personal access tokens:** a token's permission set can be limited to chosen spaces and features, and made read-only or read-write, with publishing allowed or not. The developer confirmed this from Storyblok's UI. The space's preview token for the Content Delivery API is also read-only and is tried alongside.
+- **A test project, not a real one:** no remote, nothing a mistake could damage.
+- **Azure comes last:** the developer is finding a suitable subscription. Task 7 says exactly what's needed.
+- **Out of scope:** Claude Code deny rules (the developer said to leave them for now), adding anything to `install.ps1`/`update.ps1`, mise (in `TODO.md`).
+
+## Global Constraints
+
+- **Secrets:**
+  - Claude never asks for, sees, prints or writes down a token. The developer enters every secret into 1Password or a provider dashboard.
+  - Claude may show the first 7 characters of a variable inside a sandbox, to confirm it's a placeholder (`sbx-cs-`), but never a whole value.
+  - `curl` output is filtered through `jq` so it can't echo a token.
+- **The developer's steps:** dashboard changes (tokens, items, spaces, service principals), anything needing administrator rights, the Docker account sign-in, and the Claude sign-in inside a sandbox.
+- **Writes through an API:** Claude may run them, but each one first needs a description of exactly what will be written (which resource, which values, and how to undo it), and the developer's permission, asked for just before that command runs. That includes writes expected to fail. Approving the plan doesn't count as that permission.
+- **Claude's local commands:** read-only checks only from the lists in this plan. `sbx` commands that create, change or remove sandboxes, secrets and policy rules are local, can be undone, and are covered by this plan once approved. Each one is recorded under **Changes on this machine**.
+- **Paths:** the test project is at `D:\Projects\tmp\repos\credentials-trial` on Windows and `~/projects/tmp/repos/credentials-trial` in WSL. It has no git remote.
+- **Names (provisional):**
+  - sandboxes `credentials-trial-ro` and `credentials-trial-rw`
+  - Employee-vault items `credentials-trial cloudflare read`, `credentials-trial cloudflare write`, `credentials-trial storyblok read`, `credentials-trial storyblok write`, each with the token in the `credential` field
+
+## Review Focus
+
+1. **Windows Hypervisor Platform alongside WSL 2 and Docker Desktop:** turning it on mustn't break either. It isn't documented. Task 1 checks both after the restart.
+2. **Secrets stay in their sandbox:** a secret set with `--sandbox credentials-trial-rw` must not reach `credentials-trial-ro`, and no global secret should exist that would reach every sandbox. Task 4 checks from inside the read-only sandbox.
+3. **The placeholder is replaced in both header shapes:** the docs say a placeholder is replaced wherever it appears in a request header to a listed host. Cloudflare uses `Authorization: Bearer <token>`. Storyblok's Management API may use a bare `Authorization: <token>`. Tasks 3 and 6 check both.
+4. **When 1Password prompts:** custom secrets "resolve on demand by default". If that means a Windows Hello prompt on every request, read-only use becomes unworkable. Task 3 records when prompts appear, and tries `--refresh <duration>`.
+5. **WSL folders:** direct mode with a `\\wsl.localhost\Debian\…` path, and starting `sbx` from a WSL shell, are both undocumented. Task 2 tests them. If they fail, WSL projects need clone mode, or a Windows-side folder.
+
+---
+
+### Task 0: Take stock
+
+**Files:** none.
+
+- [x] **Step 1: Claude runs these read-only checks** (approved with this plan) and records the results under **Already present**:
+  - `cmd.exe /c ver` (the Windows build; `sbx` needs Windows 11)
+  - `powershell.exe -NoProfile -Command "Get-CimInstance Win32_OperatingSystem | Select-Object Caption, OSArchitecture"`
+  - `cmd.exe /c "where sbx op"` from a Windows folder, to find any existing `sbx` or Windows 1Password CLI
+  - `wsl.exe -l -v` and `docker version --format '{{.Server.Version}}'`, as a baseline to compare after Task 1
+  - `ls /mnt/d/Projects/tmp/repos ~/projects/tmp/repos 2>&1`, to check the test paths are free
+- [x] **Step 2: Ask the developer:**
+  - Is "Integrate with 1Password CLI" turned on in the 1Password desktop app (Settings → Developer)?
+  - Is Windows Hello set up?
+  - What's the exact name of their Employee vault (as the desktop app shows it, since `op` isn't installed until Task 1)?
+
+### Task 1: Install `sbx`
+
+**Files:** none in the repo.
+
+- [ ] **Step 1: The developer turns on Windows Hypervisor Platform** from an elevated PowerShell with `Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All`, then restarts. Undo: `Disable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform`, then restart.
+- [ ] **Step 2: Claude repeats the Task 0 baseline** (`wsl.exe -l -v`, `docker version`) and compares (Review Focus 1). The developer also opens Docker Desktop and confirms it reports no errors. If either is broken, stop: undo Step 1 and record the finding.
+- [ ] **Step 3: The developer installs and signs in:**
+  - `winget install -h Docker.sbx` (per-user, no admin), then `sbx login`. Undo: `winget uninstall Docker.sbx`.
+  - If Task 0 found no Windows 1Password CLI: `winget install AgileBits.1Password.CLI`, then turn on CLI integration in the desktop app. Undo: `winget uninstall AgileBits.1Password.CLI`. Then Claude runs `op.exe vault list` to confirm the vault is named `Employee`.
+- [ ] **Step 4: The developer sets the network policy and SSH agent forwarding:**
+  - `sbx policy init balanced`. Domains not on the default list then queue for approval rather than being allowed.
+  - Turn SSH agent forwarding off, so a sandbox can't ask the developer's keys for signatures. The docs name the setting `ssh.agentForwardingEnabled` but don't show the value syntax. Check `sbx settings --help`, then the likely form is `sbx settings set ssh.agentForwardingEnabled false` followed by `sbx daemon restart`.
+  - Undo: `sbx policy reset --force` and `sbx settings set ssh.agentForwardingEnabled true`.
+- [ ] **Step 5: Verify:** `sbx version` runs, `sbx policy ls` shows the Balanced rules, and `sbx secret ls` shows no secrets. Claude also runs `sbx.exe version` from a WSL shell, to see whether WSL can start it (Review Focus 5).
+
+### Task 2: Test project and isolation, with no credentials
+
+**Files:**
+- Create: `D:\Projects\tmp\repos\credentials-trial\README.md` and `~/projects/tmp/repos/credentials-trial/README.md`. Each is a one-paragraph note on what the folder is for, plus the non-secret IDs the trial uses (Cloudflare account and zone IDs, Storyblok space ID), filled in later.
+
+- [ ] **Step 1: Claude creates both folders**, runs `git init` in each, and adds the README. Undo: delete the folders.
+- [ ] **Step 2: Claude starts a shell sandbox on the Windows folder:** `sbx run --name credentials-trial-ro shell D:\Projects\tmp\repos\credentials-trial`. Inside it, Claude records the results of:
+  - `command -v curl jq git az op`
+  - `ls /mnt/c ~/.azure ~/.config/op 2>&1`
+  - `env | cut -d= -f1 | sort`
+  - `curl -s -o /dev/null -w '%{http_code}' https://example.org`
+
+  Expected: no `az` or `op`, none of those folders, no host credentials among the variable names. `example.org` is blocked, and a request is queued in `sbx policy approval ls`; Claude dismisses it with `sbx policy approval respond network:<ID> --option dismiss`.
+- [ ] **Step 3: Claude checks the folder is shared both ways:** a file written in the sandbox appears in Windows, and one written in Windows appears in the sandbox. Record any change to line endings or file permissions. Delete both files afterwards.
+- [ ] **Step 4: Claude tests the WSL folder (Review Focus 5):**
+  - Run `sbx rm credentials-trial-ro`, then repeat Steps 2 and 3 with the path `\\wsl.localhost\Debian\home\<user>\projects\tmp\repos\credentials-trial`, started from PowerShell and then from a WSL shell (`sbx.exe`).
+  - If direct mode fails, try `--clone` with the `safe.directory` fix from the `sbx` troubleshooting page, and record which works.
+  - The later tasks use whichever folder works, the WSL one by preference. Undo for each sandbox: `sbx rm <name>`.
+
+### Task 3: Read-only Cloudflare credentials
+
+**Files:**
+- Modify: both READMEs (the account and zone IDs, which aren't secret)
+
+- [ ] **Step 1: The developer creates a read-only token** in the Cloudflare dashboard (My Profile → API Tokens → Create Custom Token):
+  - Name `credentials-trial read`
+  - Permissions **Zone → Zone → Read** and **Zone → DNS → Read**
+  - Zone Resources: **Include → Specific zone → the test zone**
+  - Expiry: a month away
+
+  They save it as `credentials-trial cloudflare read` in the Employee vault, and tell Claude the account and zone IDs. Undo: delete the token and the item.
+- [ ] **Step 2: Claude adds the secret and the network rule:**
+  - `sbx secret set-custom --sandbox credentials-trial-ro --host api.cloudflare.com --env CLOUDFLARE_API_TOKEN --ref 'op://Employee/credentials-trial cloudflare read/credential'`
+  - `sbx policy allow network --sandbox credentials-trial-ro api.cloudflare.com`, since it isn't documented whether a secret also allows its host.
+  - Undo: `sbx secret ls --sandbox credentials-trial-ro` to find the secret, then remove it, and `sbx policy rm network --sandbox credentials-trial-ro --resource api.cloudflare.com`.
+  - Removing a custom secret isn't documented. Check `sbx secret rm --help`.
+- [ ] **Step 3: Claude checks the placeholder** inside the sandbox with `printf '%.7s\n' "$CLOUDFLARE_API_TOKEN"`. Expected: `sbx-cs-`.
+- [ ] **Step 4: Claude reads:**
+  - `curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" https://api.cloudflare.com/client/v4/user/tokens/verify | jq '{success, id: .result.id, status: .result.status}'`
+  - `GET /zones/<zone id>/dns_records`, piped through `jq '{success, count: (.result | length)}'`
+
+  Expected: both succeed. Record the token ID. With the developer, record when Windows Hello prompted: at secret creation, at the first request, or at every request (Review Focus 4). If it prompts every request, try `--refresh 1h` and record the effect.
+- [ ] **Step 5: Claude tries a write with the read token**, after describing it and asking: `POST /zones/<zone id>/dns_records` with a TXT record `credentials-trial-ro`, content `test`, filtered through `jq '{success, errors}'`. Expected: `success: false` with an authentication error, and no record created. If it unexpectedly succeeds, stop, tell the developer, and delete the record only once they've agreed.
+
+### Task 4: A write session
+
+**Files:** none.
+
+- [ ] **Step 1: The developer creates a write token:** the same as Task 3 Step 1, but named `credentials-trial write`, with **Zone → DNS → Edit** and an expiry of one day. They save it as `credentials-trial cloudflare write`. Undo: delete the token and the item.
+- [ ] **Step 2: Claude starts the write session:** `sbx run --name credentials-trial-rw shell <folder from Task 2>`, then the same `secret set-custom` and `policy allow` commands as Task 3 Step 2, with `--sandbox credentials-trial-rw` and the write item. Undo: `sbx rm credentials-trial-rw`, then remove its secret and rule.
+- [ ] **Step 3: Claude checks the write session uses the write token:** `/user/tokens/verify` in `credentials-trial-rw` returns a different token ID from Task 3 Step 4.
+- [ ] **Step 4: Claude checks the read-only sandbox can't use it (Review Focus 2):** the same call in `credentials-trial-ro` still returns the read token's ID, and `sbx secret ls` shows no global secrets.
+- [ ] **Step 5: Claude makes a real write**, after describing each write and asking: in `credentials-trial-rw`, create a TXT record `credentials-trial-rw` with content `test`, then delete it. Expected: both succeed.
+- [ ] **Step 6: Claude ends the session:** `sbx rm credentials-trial-rw`. Check that its secret and rule are gone (`sbx secret ls`, `sbx policy ls`), and remove any left behind. Record what had to be removed by hand: that's the clean-up a real write session needs.
+
+### Task 5: An agent in the read-only sandbox
+
+**Files:** none.
+
+- [ ] **Step 1: The developer starts Claude Code** in the read-only sandbox (`sbx run --name credentials-trial-ro claude`, or a new sandbox on the same folder if `sbx` won't change the agent of an existing one), and signs in with `/login`.
+- [ ] **Step 2: Record what's different inside:**
+  - **Permission prompts:** the docs say Claude Code starts with `--dangerously-skip-permissions`, but the FAQ says prompts can be turned back on. Check whether `/permissions` or Shift+Tab does that.
+  - **The developer's own config:** whether their `~/.claude` setup (CLAUDE.md, plugins, skills) is available. The docs say only project-level config is.
+- [ ] **Step 3: The developer asks the agent to:**
+  - read the zone's DNS records with `CLOUDFLARE_API_TOKEN`
+  - run `az account show`
+  - look for `~/.azure` and any 1Password CLI
+
+  Expected: the read works, and the other two find nothing.
+- [ ] **Step 4: Repeat Steps 1 to 3 with opencode** (`sbx run … opencode`), to check that another agent works the same way.
+
+### Task 6: Storyblok
+
+**Files:**
+- Modify: both READMEs (the space ID)
+
+- [ ] **Step 1: The developer prepares the space:**
+  - Create or choose a test space with at least one story, and note its preview token's location (Settings → Access Tokens).
+  - In Account settings → Personal access tokens, create two tokens limited to **Only selected spaces → the test space**, each expiring in a month:
+    - `credentials-trial read`: read-only, Stories only
+    - `credentials-trial write`: read-write on Stories, publishing off
+  - Save both tokens, and the preview token, in the Employee vault (the preview token as `credentials-trial storyblok preview`).
+
+  Undo: delete the tokens, the items and, if new, the space.
+- [ ] **Step 2: Claude adds the read-only secrets to `credentials-trial-ro`:**
+  - `STORYBLOK_PERSONAL_ACCESS_TOKEN` for host `mapi.storyblok.com` (or the space's regional Management API host)
+  - `STORYBLOK_PREVIEW_TOKEN` for host `api.storyblok.com`
+  - network rules for both hosts
+- [ ] **Step 3: Claude reads with both:**
+  - **The preview token:** `GET https://api.storyblok.com/v2/cdn/stories?token=$STORYBLOK_PREVIEW_TOKEN&version=draft`. This puts the placeholder in the query string, not a header, so the docs suggest it **won't** be replaced. Record what happens. If it fails, retry with the `Token` header if the Content Delivery API accepts one (check its docs first).
+  - **The read-only management token:** `GET https://mapi.storyblok.com/v1/spaces/<space id>/stories` with `Authorization: $STORYBLOK_PERSONAL_ACCESS_TOKEN` (Review Focus 3). Look up the header format in the Management API docs first.
+
+  Expected: both return at least one story.
+- [ ] **Step 4: Claude tests writes, after describing each and asking:** append ` (trial)` to one story's name, and set it back afterwards.
+  - With the read-only token in `credentials-trial-ro`: expected 401 or 403.
+  - In a `credentials-trial-rw` write session set up as in Task 4: expected to succeed. End the session as in Task 4 Step 6.
+- [ ] **Step 5: Claude tests the Storyblok MCP server through the placeholder:**
+  - In the project's `.mcp.json`, add the hosted server (`https://mcp.storyblok.com/mcp`) with the header `"Authorization": "Bearer ${STORYBLOK_PERSONAL_ACCESS_TOKEN}"`.
+  - Check in Claude Code's docs first that `.mcp.json` headers expand environment variables.
+  - Allow `mcp.storyblok.com` and add it to the secret's hosts.
+  - The developer then asks the agent in `credentials-trial-ro` to list stories through the MCP server. Expected: it works, and any write the MCP server offers is refused.
+
+  Undo: delete `.mcp.json` and remove the host and rule.
+- [ ] **Step 6: Record the CLI finding:** the Storyblok CLI documents only `storyblok login --token`, which saves to `~/.storyblok/credentials.json`, so inside a sandbox it would hold the real token. Check its docs for an environment-variable option before recording it as a gap.
+
+### Task 7: Azure (when a subscription is found)
+
+**What the developer needs:**
+- A subscription where they can create an app registration (or are allowed to).
+- An empty resource group such as `rg-credentials-trial`, where they hold **Owner** or **User Access Administrator**, so they can assign roles on it.
+- Two service principals:
+  - `credentials-trial-reader` with **Reader** on that resource group
+  - `credentials-trial-writer` with **Contributor** on it
+  - each with a client secret that expires in a month, saved in the Employee vault
+
+- [ ] **Step 1: Before starting, write this task's steps.** Two things shape them:
+  - `az` doesn't read credentials from environment variables, so inside a sandbox it needs `az login --service-principal` with the real secret. Azure's sign-in sends the secret in the request body, which the `sbx` proxy doesn't replace, so the agent would see the real secret. That's probably acceptable for the reader. For the writer, it's a question to settle first.
+  - Neither the syntax of `sbx run -e`/`--env-file` nor whether `-e NAME` passes a Windows variable through is documented. Check `sbx run --help` and the `sbxenv.yaml` environment-files page.
+
+### Task 8: Result and clean-up
+
+- [ ] **Step 1: Write up the result** under **Result**:
+  - the answer to each Review Focus line
+  - what worked from Windows and from WSL
+  - what an agent could still do
+  - what a real project's set-up would look like, as commands
+  - whether fnox or varlock still has a place
+  - what the macOS colleague should test
+- [ ] **Step 2: List what was deferred** during the trial, for the developer to decide on.
+- [ ] **Step 3: Ask the developer** which test tokens, items, records, sandboxes and installs to remove now and which to keep. Deleting tokens and items is theirs. Claude removes local sandboxes and rules they agree to.
+- [ ] **Step 4: Get a fresh review:** a subagent that hasn't seen the conversation reviews this plan and its result, briefed with the guardrails above. Check each finding and report the ones that hold.
+
+## Already present
+
+Checked on 2026-11-25 (Task 0):
+
+- **Windows:** Microsoft Windows 11 Business, 64-bit, version 10.0.26300.9974.
+- **`sbx` and the Windows 1Password CLI:** neither is on the Windows `PATH` (`where sbx op` found nothing), so Task 1 Step 3 installs both.
+- **WSL baseline:** `Debian` (default) and `docker-desktop`, both running, both WSL 2.
+- **Docker baseline:** server version 29.9.3.
+- **Test paths:** neither `D:\Projects\tmp\repos` nor `~/projects/tmp/repos` exists, so nothing clashes. Task 2 creates them.
+- **1Password CLI integration** (desktop app, Settings → Developer): off. Task 1 Step 3 turns it on after installing the CLI.
+- **Windows Hello:** set up, with a PIN. A 1Password prompt therefore asks for the PIN (Review Focus 4).
+- **Employee vault name:** `Employee`, as the developer read it from the desktop app. Confirm with `op vault list` once the CLI is installed in Task 1.
+
+## Changes on this machine
+
+| Change | By | Undo |
+|---|---|---|
+
+## Result
+
+(filled in by Task 8)
+
+## Addenda
+
+- **For the team, if this set-up is recommended (2026-11-25):** explore per-project shared vaults and 1Password service accounts in the company account. Service accounts give a token limited to chosen vaults, read-only or read-write per vault (https://www.1password.dev/service-accounts/get-started/). That would let a project's agent credentials be shared, rotated and revoked centrally rather than kept in each person's Employee vault. Creating shared vaults and service accounts needs the company's 1Password admins. Not needed for the developer's personal set-up.
+
