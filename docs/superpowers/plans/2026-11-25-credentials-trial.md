@@ -22,7 +22,7 @@ Credentials are `sbx` custom secrets scoped to one sandbox and resolved on Windo
   - Write tokens are short-lived, with an expiry set on each token.
   - **Supersedes:** approval of each command through Windows Hello, which was in the first version of this plan.
   - **Why:** it follows the just-in-time, task-scoped guidance for agent credentials.
-- **Both credential sets live in the Employee vault (supersedes age-encrypted read-only credentials):** `sbx` resolves them on Windows, so there's no key file on disk for an agent to read. Service accounts can't read Employee vaults, and on this machine the developer can only use their Employee vault, so resolution uses the desktop app sign-in. Per-project shared vaults and service accounts would be a team decision for the company's 1Password admins.
+- **Both credential sets live in the Employee vault (supersedes age-encrypted read-only credentials):** `sbx` resolves them on Windows, so there's no key file on disk for an agent to read. Service accounts can't read Employee vaults. The developer can see shared team and client vaults but can only create items in their Employee vault (confirmed 2026-11-25), so resolution uses the desktop app sign-in. Per-project shared vaults and service accounts would be a team decision for the company's 1Password admins.
 - **fnox isn't part of this trial.** Whether it's still needed is decided after it, alongside varlock. It may still help for CLIs the developer runs outside a sandbox, and for short-lived Cloudflare tokens (`--command 'fnox …'` could feed `sbx`).
 - **Why not Executor:** it can't hand credentials to CLI tools or tie them to a project folder, and it's in beta. It remains an option for MCP and API tools if they turn out to be the gap.
 - **Why not `op run` on its own:** in WSL, `op` has to be the Windows `op.exe`, and `op.exe run -- <cmd>` would start a Windows process rather than a Linux one.
@@ -74,16 +74,22 @@ Credentials are `sbx` custom secrets scoped to one sandbox and resolved on Windo
 
 **Files:** none in the repo.
 
-- [ ] **Step 1: The developer turns on Windows Hypervisor Platform** from an elevated PowerShell with `Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All`, then restarts. Undo: `Disable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform`, then restart.
-- [ ] **Step 2: Claude repeats the Task 0 baseline** (`wsl.exe -l -v`, `docker version`) and compares (Review Focus 1). The developer also opens Docker Desktop and confirms it reports no errors. If either is broken, stop: undo Step 1 and record the finding.
-- [ ] **Step 3: The developer installs and signs in:**
+- [x] **Step 1: The developer turns on Windows Hypervisor Platform** from an elevated PowerShell with `Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All`, then restarts. Undo: `Disable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform`, then restart.
+- [x] **Step 2: Claude repeats the Task 0 baseline** (`wsl.exe -l -v`, `docker version`) and compares (Review Focus 1). The developer also opens Docker Desktop and confirms it reports no errors. If either is broken, stop: undo Step 1 and record the finding.
+  - **Found (2026-11-25):** after the restart, both WSL distros were running on WSL 2 and the Docker server answered at 29.9.3, as before. Docker Desktop showed no errors. Turning on Windows Hypervisor Platform broke neither.
+- [x] **Step 3: The developer installs and signs in:**
   - `winget install -h Docker.sbx` (per-user, no admin), then `sbx login`. Undo: `winget uninstall Docker.sbx`.
   - If Task 0 found no Windows 1Password CLI: `winget install AgileBits.1Password.CLI`, then turn on CLI integration in the desktop app. Undo: `winget uninstall AgileBits.1Password.CLI`. Then Claude runs `op.exe vault list` to confirm the vault is named `Employee`.
-- [ ] **Step 4: The developer sets the network policy and SSH agent forwarding:**
+  - **Found (2026-11-25):**
+    - Neither install needed elevation. `sbx` is v0.54.1, in `%LOCALAPPDATA%\DockerSandboxes\bin`, which winget added to the user `PATH`. A WSL session started before the install doesn't see it until WSL restarts, so until then call it by its full path (`/mnt/c/Users/<user>/AppData/Local/DockerSandboxes/bin/sbx.exe`). `op` is 2.42.0, linked from `%LOCALAPPDATA%\Microsoft\WinGet\Links`.
+    - `op.exe vault list` confirmed the vault name `Employee`. It also listed the developer's shared team and client vaults, The developer confirmed they can see those but can only create items in `Employee`, and the Decisions line now says so.
+    - The 1Password prompt read "Allow wslhost to get CLI access", and the developer approved it with their PIN. The first attempt timed out after about 2 minutes while the prompt waited unseen. The approval names `wslhost`, the Windows process that runs WSL, not a terminal. **Unverified:** whether it then lets *any* WSL process (for example an agent running in WSL outside a sandbox) call `op.exe` without asking, and for how long. That matters for the trial's third goal, keeping agents away from the developer's own logins; see Addenda.
+- [x] **Step 4: The developer sets the network policy and SSH agent forwarding:**
   - `sbx policy init balanced`. Domains not on the default list then queue for approval rather than being allowed.
-  - Turn SSH agent forwarding off, so a sandbox can't ask the developer's keys for signatures. The docs name the setting `ssh.agentForwardingEnabled` but don't show the value syntax. Check `sbx settings --help`, then the likely form is `sbx settings set ssh.agentForwardingEnabled false` followed by `sbx daemon restart`.
+  - Turn SSH agent forwarding off, so a sandbox can't ask the developer's keys for signatures: `sbx settings set ssh.agentForwardingEnabled false`, then `sbx daemon restart`. (`sbx settings ls` lists it as a bool, default `true`, that needs a daemon restart.)
   - Undo: `sbx policy reset --force` and `sbx settings set ssh.agentForwardingEnabled true`.
-- [ ] **Step 5: Verify:** `sbx version` runs, `sbx policy ls` shows the Balanced rules, and `sbx secret ls` shows no secrets. Claude also runs `sbx.exe version` from a WSL shell, to see whether WSL can start it (Review Focus 5).
+- [x] **Step 5: Verify:** `sbx version` runs, `sbx policy ls` shows the Balanced rules, and `sbx secret ls` shows no secrets. Claude also runs `sbx.exe version` from a WSL shell, to see whether WSL can start it (Review Focus 5).
+  - **Found (2026-11-25):** all from a WSL shell, by the full path. `sbx version` gives v0.54.1. `sbx policy ls` shows `default-deny-all` ("network: deny when no rule decides") and `local-policy` (195 network allow rules, plus 1 filesystem read and 1 filesystem write allow). `sbx secret ls` gives "No secrets found". `ssh.agentForwardingEnabled` is `false` (override), and `sbx daemon status` shows it running. So WSL can start `sbx.exe` and talk to its daemon (the first half of Review Focus 5). Whether a blocked domain queues for approval is checked in Task 2 Step 2.
 
 ### Task 2: Test project and isolation, with no credentials
 
@@ -155,6 +161,11 @@ Credentials are `sbx` custom secrets scoped to one sandbox and resolved on Windo
 
   Expected: the read works, and the other two find nothing.
 - [ ] **Step 4: Repeat Steps 1 to 3 with opencode** (`sbx run … opencode`), to check that another agent works the same way.
+- [ ] **Step 5: Run the sandbox from herdr** (added 2026-11-25; herdr is how the developer manages agent sessions, as a Windows app connecting to WSL over SSH):
+  - The developer opens a herdr pane on WSL, as usual, and starts the read-only sandbox's agent there with `sbx.exe run --name credentials-trial-ro claude`.
+  - Record whether the agent's terminal works normally in the pane (input, resizing, colours), and whether herdr still sees the agent's status. herdr's hook lives in the developer's `~/.claude/settings.json`, which a sandbox may not load, and the agent may not be able to reach herdr from inside the VM.
+  - If status is lost, check `sbx`'s docs and the herdr skill for a way to restore it (e.g. project-level hooks, or `sbx`'s SSH entry point, suggested by the `ssh.autoCreate` setting), and record the options rather than build one.
+  - SSH agent forwarding plays no part here: herdr connects inwards with its own keys, while forwarding lets a sandbox use the host's keys outwards.
 
 ### Task 6: Storyblok
 
@@ -208,9 +219,9 @@ Credentials are `sbx` custom secrets scoped to one sandbox and resolved on Windo
 
 - [ ] **Step 1: Write up the result** under **Result**:
   - the answer to each Review Focus line
-  - what worked from Windows and from WSL
-  - what an agent could still do
-  - what a real project's set-up would look like, as commands
+  - what worked from Windows and from WSL, and from herdr
+  - what an agent could still do, including the risk of running one outside a sandbox: once 1Password has approved `wslhost` for CLI access, any WSL process may be able to read the developer's vaults with `op.exe` (Addenda, 2026-11-25)
+  - what a real project's set-up would look like, as commands, including how it pushes to git with SSH agent forwarding off (a token scoped to one repo as an `sbx` secret over HTTPS, or the developer pushing from outside the sandbox)
   - whether fnox or varlock still has a place
   - what the macOS colleague should test
 - [ ] **Step 2: List what was deferred** during the trial, for the developer to decide on.
@@ -234,12 +245,21 @@ Checked on 2026-11-25 (Task 0):
 
 | Change | By | Undo |
 |---|---|---|
+| Windows Hypervisor Platform turned on, then Windows restarted (2026-11-25) | developer | `Disable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform` (elevated), then restart |
+| `sbx` 0.54.1 installed with winget and signed in to Docker (2026-11-25) | developer | `sbx logout`, then `winget uninstall Docker.sbx` |
+| 1Password CLI 2.42.0 installed with winget (2026-11-25) | developer | `winget uninstall AgileBits.1Password.CLI` |
+| 1Password desktop app: "Integrate with 1Password CLI" turned on (2026-11-25) | developer | turn it off in Settings → Developer |
+| 1Password: `wslhost` approved for CLI access (2026-11-25) | developer | lapses by itself, or lock 1Password |
+| `sbx policy init balanced` (2026-11-25) | developer | `sbx policy reset --force` |
+| `sbx settings set ssh.agentForwardingEnabled false`, then `sbx daemon restart` (2026-11-25) | developer | `sbx settings set ssh.agentForwardingEnabled true`, then `sbx daemon restart` |
 
 ## Result
 
 (filled in by Task 8)
 
 ## Addenda
+
+- **Raised during Task 1 (2026-11-25), answered the same day:** 1Password's CLI approval was granted to `wslhost`, which may give every WSL process `op.exe` access for a while, including an agent running in WSL outside a sandbox. **Decision:** the developer accepts this. Running agents inside sandboxes is the protection, and running one outside a sandbox is a choice the developer makes knowingly. Not tested. Task 8's write-up states the risk plainly.
 
 - **For the team, if this set-up is recommended (2026-11-25):** explore per-project shared vaults and 1Password service accounts in the company account. Service accounts give a token limited to chosen vaults, read-only or read-write per vault (https://www.1password.dev/service-accounts/get-started/). That would let a project's agent credentials be shared, rotated and revoked centrally rather than kept in each person's Employee vault. Creating shared vaults and service accounts needs the company's 1Password admins. Not needed for the developer's personal set-up.
 
