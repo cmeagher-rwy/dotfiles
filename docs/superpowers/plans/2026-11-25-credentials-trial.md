@@ -128,33 +128,46 @@ Credentials are `sbx` custom secrets scoped to one sandbox and resolved on Windo
 **Files:**
 - Modify: both READMEs (the account and zone IDs, which aren't secret)
 
-- [ ] **Step 1: The developer creates a read-only token** in the Cloudflare dashboard (My Profile → API Tokens → Create Custom Token):
+- [x] **Step 1: The developer creates a read-only token** in the Cloudflare dashboard (My Profile → API Tokens → Create Custom Token):
   - Name `credentials-trial read`
   - Permissions **Zone → Zone → Read** and **Zone → DNS → Read**
   - Zone Resources: **Include → Specific zone → the test zone**
   - Expiry: a month away
 
   They save it as `credentials-trial cloudflare read` in the Employee vault, and tell Claude the account and zone IDs. Undo: delete the token and the item.
-- [ ] **Step 2: Claude adds the secret and the network rule:**
+  - **Done (2026-11-25):** the IDs are in both READMEs. The token turned out to be an *account* token (see Step 4).
+- [x] **Step 2: Claude adds the secret and the network rule:**
   - `sbx secret set-custom --sandbox credentials-trial-ro --host api.cloudflare.com --env CLOUDFLARE_API_TOKEN --ref 'op://Employee/credentials-trial cloudflare read/credential'`
   - `sbx policy allow network --sandbox credentials-trial-ro api.cloudflare.com`, since it isn't documented whether a secret also allows its host.
   - Undo: `sbx secret ls --sandbox credentials-trial-ro` to find the secret, then remove it, and `sbx policy rm network --sandbox credentials-trial-ro --resource api.cloudflare.com`.
-  - Removing a custom secret isn't documented. Check `sbx secret rm --help`.
-- [ ] **Step 3: Claude checks the placeholder** inside the sandbox with `printf '%.7s\n' "$CLOUDFLARE_API_TOKEN"`. Expected: `sbx-cs-`.
-- [ ] **Step 4: Claude reads:**
-  - `curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" https://api.cloudflare.com/client/v4/user/tokens/verify | jq '{success, id: .result.id, status: .result.status}'`
+  - Removing a custom secret: `sbx secret rm --placeholder <placeholder> --sandbox credentials-trial-ro -f` (from `sbx secret rm --help`).
+  - **Found (2026-11-25):** `api.cloudflare.com` isn't on the balanced list, so the rule is needed (rule `ecf8364c-78fb-4fbe-8e79-252aba7d75e0`). The secret was stored with placeholder `sbx-cs-fwFWOZWlqrpLjT9K`, shown as `ref:op://… (on-demand)` in `sbx secret ls`. Storing it took 27s, during which 1Password asked "Allow sbx to get CLI access", and the developer approved it with their PIN. `sbx` checks the reference when storing it (`--no-verify` skips that). The command also warned: "You may need to update environment variable CLOUDFLARE_API_TOKEN inside sandbox … to … (the placeholder value)."
+- [x] **Step 3: Claude checks the placeholder** inside the sandbox with `printf '%.7s\n' "$CLOUDFLARE_API_TOKEN"`. Expected: `sbx-cs-`.
+  - **Found (2026-11-25):** at first the variable was **not set**, not even after the sandbox stopped and started: `--env` on `set-custom` doesn't add it to an existing sandbox. Docker's FAQ says to pass variables with `-e` on `sbx create`/`sbx run`, or to add them to `/etc/sandbox-persistent.sh` for later sessions. Claude appended `export CLOUDFLARE_API_TOKEN=sbx-cs-fwFWOZWlqrpLjT9K` to that file (the placeholder isn't secret), and the check then gave `sbx-cs-`. A real project's set-up needs this step too, or the secret created before the sandbox, which a sandbox-scoped secret can't be.
+- [x] **Step 4: Claude reads:**
+  - `curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" https://api.cloudflare.com/client/v4/accounts/<account id>/tokens/verify | jq '{success, id: .result.id, status: .result.status}'`. The plan first said `/user/tokens/verify`, which returns "Invalid API Token" (code 1000) for an account token like this one.
   - `GET /zones/<zone id>/dns_records`, piped through `jq '{success, count: (.result | length)}'`
 
   Expected: both succeed. Record the token ID. With the developer, record when Windows Hello prompted: at secret creation, at the first request, or at every request (Review Focus 4). If it prompts every request, try `--refresh 1h` and record the effect.
-- [ ] **Step 5: Claude tries a write with the read token**, after describing it and asking: `POST /zones/<zone id>/dns_records` with a TXT record `credentials-trial-ro`, content `test`, filtered through `jq '{success, errors}'`. Expected: `success: false` with an authentication error, and no record created. If it unexpectedly succeeds, stop, tell the developer, and delete the record only once they've agreed.
+  - **Found (2026-11-25):**
+    - The account verify succeeded: token ID `52328581004ca23afa53c740406e25ca`, `active`, expiring `2026-12-25T23:59:59Z`. `GET /zones/<zone id>` succeeded (`active`), and `dns_records` succeeded with 0 records. A made-up `sbx-cs-…` placeholder was refused ("Invalid format for Authorization header"), so the proxy only swaps in a value for its own placeholder.
+    - **Leak check (by accident):** a timing run also sent the Cloudflare placeholder to `api.github.com`, which returned 401. The proxy didn't add the Cloudflare token for a host not on the secret's list. Only the placeholder left the sandbox.
+    - **Prompts:** one 1Password prompt for `sbx` ("Allow sbx to get CLI access"), approved with the PIN. Neither the developer nor the timings can tell whether it came while the secret was stored (27s) or at the first request (34s). The slow times are probably the developer noticing and answering the prompt. None appeared after that. (The earlier `wslhost` prompt was Task 1's `op.exe vault list`.) So approval is per program, once, and not per request. When `set-custom --refresh 1h` was re-run from WSL, 1Password asked again to "Allow wslhost", but not to allow `sbx`. The likely reading is that `sbx.exe secret set-custom`, started from WSL, checks the reference under `wslhost`'s approval, while the daemon's lookups for requests use `sbx`'s, and the `wslhost` approval had lapsed since Task 1. **Unverified:** how long each approval lasts.
+    - **Speed:** every request to `api.cloudflare.com` took about 10s (TLS 4.9s, first byte 10.3s), compared with 0.3s for `api.github.com` from the same sandbox. That includes a request with a made-up placeholder. The likely cause is `on-demand` resolution calling `op` on every request to the secret's host, but that isn't verified.
+    - **`--refresh 1h` (tried at the developer's request, 2026-11-25):** re-running `set-custom` with `--placeholder sbx-cs-fwFWOZWlqrpLjT9K --refresh 1h` updated the secret in place (17s, no prompt). `sbx secret ls` then shows `(1h)`. Three reads in a row then took 5.6s, 0.46s and 0.38s, against about 10s each with `on-demand`. That confirms the delay is the per-request `op` lookup, and caching removes it.
+      - **For:** requests run at normal speed. Fewer `op` calls means fewer chances of a prompt in the middle of a session. The sandbox still sees only the placeholder, so what the agent can do is unchanged.
+      - **Against:** the real token stays in `sbx` on Windows for up to an hour (whether in memory or on disk isn't documented). A change in 1Password, such as rotating or deleting the item, or perhaps locking the app (unverified), takes up to an hour to reach the sandbox. Revoking the token at the provider (Cloudflare) still works at once.
+      - **Recommendation:** `--refresh 1h` for read-only secrets. For write secrets, either the same or a shorter refresh. Their real controls are the token's own short expiry and removing the `-rw` sandbox, which Task 4 checks clears its secrets.
+- [x] **Step 5: Claude tries a write with the read token**, after describing it and asking: `POST /zones/<zone id>/dns_records` with a TXT record `credentials-trial-ro`, content `test`, filtered through `jq '{success, errors}'`. Expected: `success: false` with an authentication error, and no record created. If it unexpectedly succeeds, stop, tell the developer, and delete the record only once they've agreed.
+  - **Found (2026-11-25, with the developer's approval):** HTTP 403, `success: false`, code 10000 "Authentication error". A TXT listing afterwards showed 0 records, so nothing was created.
 
 ### Task 4: A write session
 
 **Files:** none.
 
 - [ ] **Step 1: The developer creates a write token:** the same as Task 3 Step 1, but named `credentials-trial write`, with **Zone → DNS → Edit** and an expiry of one day. They save it as `credentials-trial cloudflare write`. Undo: delete the token and the item.
-- [ ] **Step 2: Claude starts the write session:** `sbx run --name credentials-trial-rw shell <folder from Task 2>`, then the same `secret set-custom` and `policy allow` commands as Task 3 Step 2, with `--sandbox credentials-trial-rw` and the write item. Undo: `sbx rm credentials-trial-rw`, then remove its secret and rule.
-- [ ] **Step 3: Claude checks the write session uses the write token:** `/user/tokens/verify` in `credentials-trial-rw` returns a different token ID from Task 3 Step 4.
+- [ ] **Step 2: Claude starts the write session:** `sbx create --name credentials-trial-rw shell .` from the WSL folder (Task 2), then the same `secret set-custom` and `policy allow` commands as Task 3 Step 2, with `--sandbox credentials-trial-rw` and the write item, and the placeholder exported in that sandbox's `/etc/sandbox-persistent.sh` (Task 3 Step 3). The refresh setting follows the developer's decision on Task 3's recommendation. Undo: `sbx rm credentials-trial-rw`, then remove its secret and rule.
+- [ ] **Step 3: Claude checks the write session uses the write token:** `/accounts/<account id>/tokens/verify` (or `/user/tokens/verify` if the write token is a user token) in `credentials-trial-rw` returns a different token ID from Task 3 Step 4.
 - [ ] **Step 4: Claude checks the read-only sandbox can't use it (Review Focus 2):** the same call in `credentials-trial-ro` still returns the read token's ID, and `sbx secret ls` shows no global secrets.
 - [ ] **Step 5: Claude makes a real write**, after describing each write and asking: in `credentials-trial-rw`, create a TXT record `credentials-trial-rw` with content `test`, then delete it. Expected: both succeed.
 - [ ] **Step 6: Claude ends the session:** `sbx rm credentials-trial-rw`. Check that its secret and rule are gone (`sbx secret ls`, `sbx policy ls`), and remove any left behind. Record what had to be removed by hand: that's the clean-up a real write session needs.
@@ -268,6 +281,10 @@ Checked on 2026-11-25 (Task 0):
 | Test folders `D:\Projects\tmp\repos\credentials-trial` and `~/projects/tmp/repos/credentials-trial` created, each with `git init` and a `README.md` (2026-11-25) | Claude | delete the folders |
 | `sbx` shell image pulled (2026-11-25) | Claude | removed by `sbx reset`, or kept: it's a cache |
 | Test repo in WSL: `README.md` committed (`3d1ef82`, author `credentials trial <trial@example.invalid>`), with the developer's agreement (2026-11-25) | Claude | delete the folder, or `rm -rf .git && git init` |
+| Secret `sbx-cs-fwFWOZWlqrpLjT9K` (Cloudflare read, `ref:op://Employee/credentials-trial cloudflare read/credential`, refresh changed from `on-demand` to `1h`) scoped to `credentials-trial-ro`, and network rule `ecf8364c…` allowing `api.cloudflare.com` for it (2026-11-25) | Claude | `sbx secret rm --placeholder sbx-cs-fwFWOZWlqrpLjT9K --sandbox credentials-trial-ro -f`; `sbx policy rm network --sandbox credentials-trial-ro --resource api.cloudflare.com` |
+| `export CLOUDFLARE_API_TOKEN=<placeholder>` appended to `/etc/sandbox-persistent.sh` in `credentials-trial-ro` (2026-11-25) | Claude | remove the line, or `sbx rm` the sandbox |
+| 1Password: `sbx` approved for CLI access (2026-11-25) | developer | lapses by itself, or lock 1Password |
+| Cloudflare account token `credentials-trial read` (ID `52328581…`, expires 2026-12-25) and 1Password item `credentials-trial cloudflare read` (2026-11-25) | developer | delete both |
 | Sandbox `credentials-trial-ro` (shell) on the WSL folder, created from a WSL shell; the earlier ones on the Windows folder and from PowerShell were removed (2026-11-25) | Claude | `sbx rm credentials-trial-ro` |
 
 ## Result
