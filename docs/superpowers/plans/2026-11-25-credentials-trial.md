@@ -41,9 +41,9 @@ Credentials are `sbx` custom secrets scoped to one sandbox and resolved on Windo
 - **Writes through an API:** Claude may run them, but each one first needs a description of exactly what will be written (which resource, which values, and how to undo it), and the developer's permission, asked for just before that command runs. That includes writes expected to fail. Approving the plan doesn't count as that permission.
 - **Claude's local commands:** read-only checks only from the lists in this plan. `sbx` commands that create, change or remove sandboxes, secrets and policy rules are local, can be undone, and are covered by this plan once approved. Each one is recorded under **Changes on this machine**.
 - **Paths:** the test project is at `D:\Projects\tmp\repos\credentials-trial` on Windows and `~/projects/tmp/repos/credentials-trial` in WSL. It has no git remote.
-- **Names (provisional):**
+- **Names (as used):**
   - sandboxes `credentials-trial-ro` and `credentials-trial-rw`
-  - Employee-vault items `credentials-trial cloudflare read`, `credentials-trial cloudflare write`, `credentials-trial storyblok read`, `credentials-trial storyblok write`, each with the token in the `credential` field
+  - Employee-vault API Credential items, each with the secret in the `credential` field: `credentials-trial cloudflare read`, `credentials-trial cloudflare write`, `credentials-trial storyblok read`, `credentials-trial azure reader`, plus `credentials-trial azure writer` and `credentials-trial claude` (both deleted). The slimmed Task 6 made no Storyblok write or preview items.
 
 ## Review Focus
 
@@ -82,7 +82,7 @@ Credentials are `sbx` custom secrets scoped to one sandbox and resolved on Windo
   - If Task 0 found no Windows 1Password CLI: `winget install AgileBits.1Password.CLI`, then turn on CLI integration in the desktop app. Undo: `winget uninstall AgileBits.1Password.CLI`. Then Claude runs `op.exe vault list` to confirm the vault is named `Employee`.
   - **Found (2026-11-25):**
     - Neither install needed elevation. `sbx` is v0.54.1, in `%LOCALAPPDATA%\DockerSandboxes\bin`, which winget added to the user `PATH`. A WSL session started before the install doesn't see it until WSL restarts, so until then call it by its full path (`/mnt/c/Users/<user>/AppData/Local/DockerSandboxes/bin/sbx.exe`). `op` is 2.42.0, linked from `%LOCALAPPDATA%\Microsoft\WinGet\Links`.
-    - `op.exe vault list` confirmed the vault name `Employee`. It also listed the developer's shared team and client vaults, The developer confirmed they can see those but can only create items in `Employee`, and the Decisions line now says so.
+    - `op.exe vault list` confirmed the vault name `Employee`. It also listed the developer's shared team and client vaults. The developer confirmed they can see those but can only create items in `Employee`, and the Decisions line now says so.
     - The 1Password prompt read "Allow wslhost to get CLI access", and the developer approved it with their PIN. The first attempt timed out after about 2 minutes while the prompt waited unseen. The approval names `wslhost`, the Windows process that runs WSL, not a terminal. **Unverified:** whether it then lets *any* WSL process (for example an agent running in WSL outside a sandbox) call `op.exe` without asking, and for how long. That matters for the trial's third goal, keeping agents away from the developer's own logins; see Addenda.
 - [x] **Step 4: The developer sets the network policy and SSH agent forwarding:**
   - `sbx policy init balanced`. Domains not on the default list then queue for approval rather than being allowed.
@@ -303,16 +303,36 @@ Credentials are `sbx` custom secrets scoped to one sandbox and resolved on Windo
 
 ### Task 8: Result and clean-up
 
-- [ ] **Step 1: Write up the result** under **Result**:
+- [x] **Step 1: Write up the result** under **Result**:
   - the answer to each Review Focus line
   - what worked from Windows and from WSL, and from herdr
   - what an agent could still do, including the risk of running one outside a sandbox: once 1Password has approved `wslhost` for CLI access, any WSL process may be able to read the developer's vaults with `op.exe` (Addenda, 2026-11-25)
   - what a real project's set-up would look like, as commands, including how it stops git inside the sandbox seeing every file on a WSL folder as executable (Task 2 Step 4), and how it pushes to git with SSH agent forwarding off (a token scoped to one repo as an `sbx` secret over HTTPS, or the developer pushing from outside the sandbox)
   - whether fnox or varlock still has a place
   - what the macOS colleague should test
-- [ ] **Step 2: List what was deferred** during the trial, for the developer to decide on.
-- [ ] **Step 3: Ask the developer** which test tokens, items, records, sandboxes and installs to remove now and which to keep. Deleting tokens and items is theirs. Claude removes local sandboxes and rules they agree to.
-- [ ] **Step 4: Get a fresh review:** a subagent that hasn't seen the conversation reviews this plan and its result, briefed with the guardrails above. Check each finding and report the ones that hold.
+- [x] **Step 2: List what was deferred** during the trial, for the developer to decide on.
+  - **Recorded in Addenda:**
+    1. choosing the sandbox's permission mode, and bringing the user's Claude settings, skills and plugins in;
+    2. the herdr status hook;
+    3. the opencode checks (low priority);
+    4. for the team: per-project shared vaults and 1Password service accounts.
+  - **Raised in the Result, now also in Addenda:**
+    5. a sandbox template or kit with `az` (and other tools) baked in;
+    6. ~~`core.fileMode false` for real WSL repos~~: resolved at the end of the trial by a sandbox-only setting (Result, set-up).
+  - **Left unverified, now also in Addenda:**
+    7. whether `sbx rm` drops a secret value cached by `--refresh`;
+    8. how long 1Password's `wslhost` and `sbx` approvals last;
+    9. whether the Storyblok CLI takes its token from an environment variable;
+    10. where the sandbox's `context7` MCP server comes from;
+    11. what the blocked `http-intake.logs.us5.datadoghq.com` requests were (probably Claude Code's telemetry).
+  - **Accepted, nothing to do:** the `wslhost` approval risk for agents outside a sandbox.
+- [x] **Step 3: Ask the developer** which test tokens, items, records, sandboxes and installs to remove now and which to keep. Deleting tokens and items is theirs. Claude removes local sandboxes and rules they agree to.
+  - **Decided (2026-11-26):** keep the machine set-up (Hypervisor Platform, `sbx`, the 1Password CLI and its integration, `sbx login`, the balanced policy, SSH forwarding off) and the global Claude sign-in, for real projects. Remove the trial's sandbox and folders. The developer deletes the trial's tokens and items in the dashboards and 1Password.
+  - **Done by Claude (2026-11-26):** `sbx rm --force credentials-trial-ro` (no sandboxes left; `sbx policy ls --wide` shows no `credentials-trial` rules; the only secret left is the global `anthropic` sign-in). Deleted both test folders (they held only `.git`, `README.md` and, in WSL, `.mcp.json`) and the empty `repos` folders above them. Both `tmp` folders are now empty; they were left alone, because Task 0 didn't check whether they existed before.
+  - **Done by the developer (2026-11-26):** deleted the trial's Cloudflare, Storyblok and Azure reader tokens and secrets and their 1Password items, as listed in **Changes on this machine**.
+  - **Deferred items taken on (2026-11-26):** the developer chose to take on now: the permission mode and user settings in the sandbox, the herdr status hook, a template or kit with tools baked in, and the unverified details. The opencode checks and the team's shared vaults stay deferred (Addenda).
+- [x] **Step 4: Get a fresh review:** a subagent that hasn't seen the conversation reviews this plan and its result, briefed with the guardrails above. Check each finding and report the ones that hold.
+  - **Done (2026-11-26):** 8 must-fix findings (7 held in full, 1 in part) and 9 nice-to-haves, all applied with the developer's agreement. The main ones: the project folder as a way to reach the host (git hooks, `.git/config`, editor and agent config); `core.fileMode` in the repo affecting the developer's own git, replaced by a tested sandbox-only setting; stale rows in **Changes on this machine**; and inferences stated as fact.
 
 ## Already present
 
@@ -338,37 +358,118 @@ Checked on 2026-11-25 (Task 0):
 | 1Password: `wslhost` approved for CLI access (2026-11-25) | developer | lapses by itself, or lock 1Password |
 | `sbx policy init balanced` (2026-11-25) | developer | `sbx policy reset --force` |
 | `sbx settings set ssh.agentForwardingEnabled false`, then `sbx daemon restart` (2026-11-25) | developer | `sbx settings set ssh.agentForwardingEnabled true`, then `sbx daemon restart` |
-| Test folders `D:\Projects\tmp\repos\credentials-trial` and `~/projects/tmp/repos/credentials-trial` created, each with `git init` and a `README.md` (2026-11-25) | Claude | delete the folders |
-| `sbx` shell image pulled (2026-11-25) | Claude | removed by `sbx reset`, or kept: it's a cache |
+| Test folders `D:\Projects\tmp\repos\credentials-trial` and `~/projects/tmp/repos/credentials-trial` created, each with `git init` and a `README.md` (2026-11-25) | Claude | **removed** in Task 8 Step 3, with the `repos` folders above them |
+| `sbx` `shell` and `claude` images pulled (2026-11-25) | Claude | removed by `sbx reset`, or kept: it's a cache |
 | Test repo in WSL: `README.md` committed (`3d1ef82`, author `credentials trial <trial@example.invalid>`), with the developer's agreement (2026-11-25) | Claude | delete the folder, or `rm -rf .git && git init` |
-| Secret `sbx-cs-fwFWOZWlqrpLjT9K` (Cloudflare read, `ref:op://Employee/credentials-trial cloudflare read/credential`, refresh changed from `on-demand` to `1h`) scoped to `credentials-trial-ro`, and network rule `ecf8364c…` allowing `api.cloudflare.com` for it (2026-11-25) | Claude | `sbx secret rm --placeholder sbx-cs-fwFWOZWlqrpLjT9K --sandbox credentials-trial-ro -f`; `sbx policy rm network --sandbox credentials-trial-ro --resource api.cloudflare.com` |
+| Secret `sbx-cs-fwFWOZWlqrpLjT9K` (Cloudflare read, `ref:op://Employee/credentials-trial cloudflare read/credential`, refresh changed from `on-demand` to `1h`) scoped to the `shell` sandbox `credentials-trial-ro`, and network rule `ecf8364c…` allowing `api.cloudflare.com` for it (2026-11-25) | Claude | gone with that sandbox (Task 5 Step 1); the same secret and placeholder were re-added to its replacements |
 | `export CLOUDFLARE_API_TOKEN=<placeholder>` appended to `/etc/sandbox-persistent.sh` in `credentials-trial-ro` (2026-11-25) | Claude | gone with that sandbox (Task 5 Step 1) |
-| `sbx` global `anthropic` OAuth secret, created by the developer's `/login` in Task 5 Step 1, removed with `sbx secret rm anthropic -f` with their approval, then recreated by `/login` under option 1 (2026-11-25) | developer / Claude | `sbx secret rm anthropic -f` |
+| `sbx` global `anthropic` OAuth secret (**kept** for real projects), created by the developer's `/login` in Task 5 Step 1, removed with `sbx secret rm anthropic -f` with their approval, then recreated by `/login` under option 1 (2026-11-25) | developer / Claude | `sbx secret rm anthropic -f` |
 | Claude setup-token (one year, subscription) created with `claude setup-token`, saved as 1Password item `credentials-trial claude`; item deleted and token revoked by the developer (2026-11-25) | developer | done |
 | `credentials-trial-ro` recreated with `-e CLAUDE_CODE_OAUTH_TOKEN=<placeholder>` and a custom secret for `api.anthropic.com`, then recreated again without them after the test failed (2026-11-25) | Claude | `sbx rm credentials-trial-ro` |
 | 1Password: `sbx` approved for CLI access (2026-11-25) | developer | lapses by itself, or lock 1Password |
-| Cloudflare account token `credentials-trial read` (ID `52328581…`, expires 2026-12-25) and 1Password item `credentials-trial cloudflare read` (2026-11-25) | developer | delete both |
-| Cloudflare account token `credentials-trial write` (ID `8966481a…`, DNS Edit, expires 2026-11-26) and 1Password item `credentials-trial cloudflare write` (2026-11-25) | developer | delete both; the token expires by itself |
+| Cloudflare account token `credentials-trial read` (ID `52328581…`, expires 2026-12-25) and 1Password item `credentials-trial cloudflare read` (2026-11-25) | developer | **deleted** (Task 8 Step 3) |
+| Cloudflare account token `credentials-trial write` (ID `8966481a…`, DNS Edit, expires 2026-11-26) and 1Password item `credentials-trial cloudflare write` (2026-11-25) | developer | **deleted** (Task 8 Step 3) |
 | Sandbox `credentials-trial-rw` (shell) on the WSL folder, with secret `sbx-cs-bns9vdF2pHRajE2a` (write item, `1h`), rule `d7be9859…` allowing `api.cloudflare.com`, and the placeholder in its `/etc/sandbox-persistent.sh` (2026-11-25) | Claude | removed by Task 4 Step 6 (`sbx rm`), with its secret and rule |
-| Storyblok personal access token `credentials-trial read` (read-only, Stories, space `329127`) and 1Password item `credentials-trial storyblok read` (2026-11-25) | developer | delete both |
+| Storyblok personal access token `credentials-trial read` (read-only, Stories, space `329127`) and 1Password item `credentials-trial storyblok read` (2026-11-25); the space itself if it was created for the trial | developer | **deleted** (Task 8 Step 3) |
 | Secret `sbx-cs-sbJ4910qC3ulKC69jM` (Storyblok read, `mapi.storyblok.com` and `mcp.storyblok.com`, `1h`), rules `d1f62b93…` and `a262af24…`, and its line in `/etc/sandbox-persistent.sh`, in `credentials-trial-ro` (2026-11-26) | Claude | `sbx secret rm --placeholder sbx-cs-sbJ4910qC3ulKC69jM --sandbox credentials-trial-ro -f`; `sbx policy rm network --sandbox credentials-trial-ro --resource <host>`; remove the line |
 | `.mcp.json` in the WSL test project (Storyblok MCP, `Bearer ${STORYBLOK_PERSONAL_ACCESS_TOKEN}`) (2026-11-26) | Claude | delete the file |
 | `azure-cli` 2.93.0 installed in `credentials-trial-ro` from `packages.microsoft.com` (bookworm suite), and a rule allowing `management.azure.com` for it (2026-11-26) | Claude | `apt-get remove azure-cli` in the sandbox, or `sbx rm` it; `sbx policy rm network --sandbox credentials-trial-ro --resource management.azure.com` |
-| 1Password item `credentials-trial azure reader` (the reader's client secret) (2026-11-26) | developer | delete the item and the client secret |
+| Azure: resource group `credentials-trial-rg`, app registrations and service principals `credentials-trial-reader` and `credentials-trial-writer`, and their Reader and Contributor role assignments on the group (made by the developer before Task 7) | developer | **deleted** (Task 8 Step 3) |
+| Azure reader client secret, and 1Password item `credentials-trial azure reader` holding it (2026-11-26) | developer | **deleted** (Task 8 Step 3) |
 | Writer client secret (1-day expiry) and 1Password item `credentials-trial azure writer` (2026-11-26) | developer | both deleted in Task 7 Step 8e |
 | Sandbox `credentials-trial-rw` (shell) with `azure-cli` 2.93.0, and rules for `management.azure.com` and `deb.debian.org` (2026-11-26) | Claude | removed in Task 7 Step 8e (`sbx rm`), with its rules |
 | Sandbox `credentials-trial-ro` (shell) on the WSL folder, created from a WSL shell; the earlier ones on the Windows folder and from PowerShell were removed (2026-11-25) | Claude | `sbx rm credentials-trial-ro` |
-| `credentials-trial-ro` replaced by a `claude` sandbox of the same name, with the placeholder set by `-e`, the read secret (same placeholder, `1h`) and rule `cca5a8f0-7c74-4f09-a522-8693e259dbce` re-added; the `shell` sandbox's secret and rule `ecf8364c…` went with it (2026-11-25) | Claude | `sbx rm credentials-trial-ro` (removes its secret and rule too) |
+| `credentials-trial-ro` replaced by a `claude` sandbox of the same name, with the placeholder set by `-e`, the read secret (same placeholder, `1h`) and rule `cca5a8f0-7c74-4f09-a522-8693e259dbce` re-added; the `shell` sandbox's secret and rule `ecf8364c…` went with it (2026-11-25) | Claude | superseded: recreated twice more in Task 5 Step 4a (rules `bd3d7d7d…`, then `05f2b39e…`); see the current-state row |
+| **Current state of `credentials-trial-ro`** (2026-11-26): a `claude` sandbox on the WSL folder holding the Cloudflare read secret `sbx-cs-fwFWOZWlqrpLjT9K` (`1h`, placeholder set by `-e`) and rule `05f2b39e…`; the Storyblok read secret `sbx-cs-sbJ4910qC3ulKC69jM` (`1h`, placeholder in `/etc/sandbox-persistent.sh`) and rules `d1f62b93…`, `a262af24…`; `azure-cli` and rule `67cb3726…` for `management.azure.com`; and **the Azure reader signed in, with its client secret in `~/.azure`** | Claude / developer | **removed** in Task 8 Step 3 (`sbx rm`); the reader's client secret stays valid until the developer deletes it in the app registration |
 
 ## Result
 
-(filled in by Task 8)
+Written 2026-11-26, at the end of the trial.
+
+**In short:** `sbx` with 1Password does what the trial set out to test, on Windows and WSL. An agent gets project-scoped read-only credentials by default, write credentials only in a session the developer starts and ends, and none of the developer's own logins. There are three exceptions, all known and bounded: with the Azure approach chosen (A), the service principal's secret sits in the VM; `sbx` keeps one global Claude sign-in for all sandboxes; and permission prompts are off by default inside the sandbox.
+
+### Review Focus answers
+
+1. **Hypervisor Platform alongside WSL 2 and Docker Desktop:** no harm. After the restart, both WSL distros were running on WSL 2, Docker answered at 29.9.3 as before, and Docker Desktop showed no errors (Task 1 Step 2).
+2. **Secrets stay in their sandbox:** yes. In Task 4, `credentials-trial-ro` kept the read token while `-rw` used the write token, and `sbx rm` of `-rw` removed its secret and rules with it. The Cloudflare placeholder sent to `api.github.com` reached GitHub unswapped, so a secret is only added for its own hosts. So: yes for project credentials. The one global secret is the Claude sign-in, which is global by `sbx`'s design (below). Every sandbox also gets `sbx`'s built-in `GH_TOKEN` variable, a placeholder that's inert while no GitHub secret is stored (Task 2).
+3. **Both header shapes:** yes. `Authorization: Bearer <placeholder>` (Cloudflare) and a bare `Authorization: <placeholder>` (Storyblok's Management API) are both swapped. So is a header that Claude Code builds from `${VAR}` in `.mcp.json` (Storyblok MCP). Docker's docs say request bodies and query strings aren't swapped (not tested), so Azure's sign-in and Storyblok's preview token can't use placeholders. **Exception:** a custom secret on `api.anthropic.com` is probably not swapped: the sandbox's request got 401 where the same token sent from WSL got 403 (Task 5 Step 4a).
+4. **1Password prompts:** once per program, not per request. 1Password asks to "Allow wslhost" (most likely for `sbx.exe` commands started from WSL) and "Allow sbx" (most likely for the daemon's lookups), with the PIN. The `sbx` approval lapsed within about 20 to 30 minutes (its exact lifetime wasn't measured), so a session after a break costs one or two PIN prompts. With the default `on-demand`, every request to a secret's host took about 10s. `--refresh 1h` brought that down to about 0.4s, at the cost of `sbx` holding the value for up to an hour (Task 3 Step 4).
+5. **WSL folders:** direct mode works. `sbx.exe create … .` run from inside the WSL folder resolves to `\\wsl.localhost\Debian\…`, and files and line endings pass both ways. The catches are that every file shows as `rwxrwxrwx` inside, so git there reports every file as a mode change (fixed inside the sandbox only, by git environment config; see the set-up), and that `ls -l` prints harmless `Input/output error` lines (Task 2).
+
+### What worked, and from where
+
+- **From Windows (PowerShell):** creating a sandbox on a Windows folder and on a `\\wsl.localhost\…` folder, and the isolation and file-sharing checks (Task 2). All the credential work ran from WSL, so it isn't tested from PowerShell, although it's the same `sbx.exe`.
+- **From WSL:** everything, by calling `sbx.exe` (by full path until WSL restarts, then by name). The one trap is quoting a `\\wsl.localhost\…` path in bash; running from inside the folder with `.` avoids it.
+- **From herdr:** an agent's terminal works normally in a herdr pane, but herdr doesn't see it as an agent. herdr's status comes from OSC 7501 codes, and `sbx` passes OSC codes through (tested), so a project-level hook could restore it (Addenda). herdr's own binding takes `Ctrl-\`, `sbx`'s detach key.
+
+### What an agent can still do
+
+- **In a read-only sandbox:** anything the read-only tokens allow; anything in the project folder, which is mounted read-write; and outbound requests to the roughly 195 hosts on the balanced list plus the project's own rules. With permission prompts off by default, nothing asks first.
+- **With Azure:** read the reader's client secret in `~/.azure` and use it anywhere until it expires. In a write session, the same goes for the writer's, which is why each write session gets a fresh 1-day secret, deleted at the end.
+- **Claude:** use the developer's Claude subscription. The real tokens stay on Windows, and the VM has `-proxy-managed` stand-ins, but the one sign-in serves every sandbox on the machine.
+- **Reach the host through the project folder:** the folder is mounted read-write, so an agent can plant files that run **on WSL with the developer's rights** the next time the developer works there: git hooks (`.git/hooks/*`), `.git/config` settings that run programs (`core.hooksPath`, `core.fsmonitor`, `core.sshCommand`, which runs on `git push`), Claude Code hooks in `.claude/settings.json`, `.mcp.json`, `.vscode/tasks.json`, package scripts, and `.envrc`. While 1Password's `wslhost` approval lasts, such code could also use `op.exe`. Mitigations: before running git or tools on the host, check for changes to `.git/hooks` and `.git/config` (and the config files above), or push from a separate clone the sandbox never touched.
+- **Not:** read the Cloudflare or Storyblok tokens (only placeholders), read or write Windows or WSL files outside the project folder directly, use the developer's SSH keys (forwarding is off), or reach `op` (it isn't in the VM).
+- **Outside a sandbox:** once 1Password has approved `wslhost`, any WSL process, including an agent run outside a sandbox, may be able to read every vault the developer can see with `op.exe` while the approval lasts (untested; Addenda). Running agents inside sandboxes is the protection.
+
+### A real project's set-up
+
+One-off, per machine: Hypervisor Platform, `winget install Docker.sbx` and `AgileBits.1Password.CLI`, CLI integration on in 1Password, `sbx login`, `sbx policy init balanced`, `sbx settings set ssh.agentForwardingEnabled false`, then `sbx daemon restart`. The Claude sign-in is a single `/login` inside any sandbox.
+
+Per project, in the WSL repo folder, with tokens saved as API Credential items in `Employee`, and `<p>` the project:
+
+```
+sbx.exe create --name <p>-ro -e CLOUDFLARE_API_TOKEN=<placeholder> claude .
+sbx.exe secret set-custom --sandbox <p>-ro --host api.cloudflare.com --env CLOUDFLARE_API_TOKEN \
+  --placeholder <placeholder> --refresh 1h --ref 'op://Employee/<p> cloudflare read/credential'
+sbx.exe policy allow network --sandbox <p>-ro api.cloudflare.com
+sbx.exe exec <p>-ro bash -c 'echo "export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_1=core.fileMode GIT_CONFIG_VALUE_1=false" >> /etc/sandbox-persistent.sh'
+sbx.exe stop <p>-ro                                 # a secret added to a running sandbox needs a restart
+sbx.exe run --name <p>-ro                           # the agent comes from how the sandbox was created
+```
+
+- **git file modes:** on a WSL folder the sandbox sees every file as `rwxrwxrwx`, so its git would report every file as a mode change. The `exec` line above turns mode checks off **only inside the sandbox**, using git's environment config, which outranks the repo's own config. It uses slot 1 and a count of 2 because `sbx` already uses slot 0 (`include.path` → `/home/agent/.gitconfig_ignore_scope`). Tested 2026-11-26: in the sandbox, `git diff` showed 0 mode changes with it and 1 without; `sbx`'s include was still active; WSL's git kept `core.filemode=true`. This avoids `git config core.fileMode false` in the repo, which would also stop the developer's own git seeing real mode changes (its undo would be `git config --unset core.fileMode`). Tested through `sbx exec` and a login shell; not separately through the agent's own tool calls, which the docs say also read that file.
+- **Placeholders:** choose your own, as `sbx-cs-` plus a random suffix (e.g. `sbx-cs-$(head -c 32 /dev/urandom | base64 | tr -dc A-Za-z0-9 | head -c 16)`), which is what was tested with Storyblok; readable names such as `sbx-cs-<project>-cf-ro` weren't tested. Pass the placeholder with `-e` when the sandbox is created. `set-custom --env` doesn't set the variable in an existing sandbox; adding it to `/etc/sandbox-persistent.sh` is the fallback.
+- **MCP servers:** in the project's `.mcp.json`, use `"Authorization": "Bearer ${VAR}"` (or the form the server documents), and add the MCP host to the secret's `--host` list and to the rules.
+- **A write session:** create a short-lived write token (a 1-day expiry) and save it; `sbx.exe create --name <p>-rw …` with its own placeholder; `set-custom` with the write item; allow the hosts; stop; run; work with prompts on; then `sbx.exe rm --force <p>-rw` (which takes its secrets and rules with it), and delete or let expire the token. With `--refresh 1h`, whether `sbx rm` also drops the cached value isn't verified, so the token's own expiry is the real limit.
+- **Azure:** install `az` in the sandbox (Microsoft's `bookworm` suite on Debian 13; run nothing as root afterwards), allow `management.azure.com`, and sign in through standard input: `op.exe read '<item>' | tr -d '\r' | sbx.exe exec -i <sandbox> bash -c 'read -r s; az login --service-principal -u <client id> -t <tenant> -p "$s" --output none'`. While `az login` runs, the secret is briefly visible in the VM's process list, which matters little with approach A, as `~/.azure` keeps it anyway. The writer gets a fresh 1-day client secret per session, deleted at the end. `az group update --remove` is broken in 2.93.0; use `az tag update --operation Delete`.
+- **git:** the developer pushes from outside the sandbox. Agents don't touch remotes, and SSH forwarding is off. If an agent ever needs to push, use a token scoped to one repo as an `sbx` secret over HTTPS.
+- **Still to make it comfortable:** a template or kit with `az` (and anything else) baked in, a way to choose the permission mode and bring the user's Claude settings in, and the herdr status hook (all in Addenda).
+
+### fnox and varlock
+
+Neither is needed for agent credentials: `sbx --ref op://…` reads 1Password on Windows directly. fnox could still serve CLIs the developer runs outside a sandbox, or feed `sbx` through `--command` for credentials that aren't in 1Password. varlock is about an app's own environment variables, which is a different job. Both are worth revisiting only if a concrete need shows up.
+
+### For the macOS colleague
+
+Repeat Tasks 1 to 6 on macOS, adapting Task 1 (it's specific to Windows: Hypervisor Platform and winget), and paying attention to:
+- the install and `sbx policy init balanced`;
+- 1Password's approval prompts (Touch ID): per program, and how long they last;
+- `on-demand` against `--refresh 1h` speed;
+- file permissions and git `core.fileMode` on a macOS folder;
+- whether `/login` gives `-proxy-managed` stand-ins;
+- what an agent could leave in the project folder that runs on the host (git hooks, `.git/config`, editor and agent config);
+- the Storyblok MCP test;
+- whether OSC codes reach their terminal (for a herdr-like status).
 
 ## Addenda
 
-- **Raised during Task 7 (2026-11-26), for later:** the sandbox starts Claude Code with permission prompts off (`--dangerously-skip-permissions`, `defaultMode: bypassPermissions`; Task 5 Step 2). The developer disagrees with that default, even in a sandbox, and wants to choose it: ideally their personal Claude settings would be copied into the sandbox, with their default mode of `auto`. To look into: whether `sbx` lets the agent's arguments or settings be changed (e.g. `sbx run … -- --permission-mode auto`, a kit or mixin, a template, or a project `.claude/settings.json`), and how to bring user-level settings, skills and plugins in.
+- **Leads for the follow-up work (2026-11-26),** gathered during the trial and not otherwise recorded:
+  - `sbx run`/`sbx create` (0.54.1) flags that may carry settings in: `--kit <mixin>` (directory, ZIP, git or OCI; experimental), `--kit-arg`, `-t/--template <image>`, `--skills off|readonly|readwrite` (a shared store mounted over the agent's skills folder, e.g. `~/.claude/skills`; default `readonly`, set at creation), `--mount HOST:SANDBOX_PATH` (for a kit's host-mount, at creation), `-e`/`--env-file`, `-w`, and agent arguments after `--` (e.g. `sbx run claude -- --continue`). Also the `kit.shortcuts.<agent>` setting, `sbx template`, `sbx kit`, `sbx skills` and `sbx env` (`sbxenv.yaml`), all unexplored.
+  - Inside a `claude` sandbox: `claude --dangerously-skip-permissions`; `~/.claude/settings.json` has `defaultMode: bypassPermissions`, `skipDangerousModePermissionPrompt`, hooks running `/usr/local/bin/sbx-claude-hook claude` (Notification, Stop, StopFailure, UserPromptSubmit), and a status line; `~/.claude/CLAUDE.md` is `sbx`'s own guidance; `~/.claude/skills` is empty. Project `.claude/` and `.mcp.json` are loaded.
+  - herdr: status is read from OSC 7501, sent as `ESC ]7501;state=<idle|working|done|blocked|error> BEL`, which gets through `sbx` (tested). herdr's binary also has a query string `]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth`, which suggests a `kind` for `blocked`. The `app` field's syntax is unknown. The developer's own hook is `~/.claude/hooks/herdr-agent-state.sh` (managed by herdr; it registers the session over herdr's socket).
+  - Packages: the `shell` sandbox needed `deb.debian.org` allowed for `apt`, and the `claude` one didn't. Microsoft's `azure-cli` repository needs `Suites: bookworm` on the sandbox's Debian 13. Install as root, then run tools as `agent`.
+- **Deferred at the end of the trial (2026-11-26); taken on the same day as follow-up work:**
+  - a sandbox template or kit with `az` and other tools baked in, so they aren't installed by hand in each sandbox;
+  - unverified:
+    - whether `sbx rm` drops a value cached by `--refresh`;
+    - how long 1Password's `wslhost` and `sbx` approvals last;
+    - whether the Storyblok CLI can take its token from an environment variable;
+    - where the sandbox's `context7` MCP server comes from;
+    - what the blocked `http-intake.logs.us5.datadoghq.com` requests were (probably Claude Code's telemetry).
 
-- **Deferred during Task 5 Step 5 (2026-11-25):** herdr doesn't see an agent running in a sandbox. Tested the same day: `sbx` passes OSC codes through, and herdr accepts `ESC ]7501;state=… BEL` from inside a sandbox. A project-level Claude Code hook that writes those codes would restore herdr's status (Task 5 Step 5, option 1). **Decision (2026-11-25): deferred until after the trial.** It's a separate piece of work, to be reusable across projects, and where it lives (each repo, an `sbx` kit or the dotfiles) is a design question of its own. It also needs the `app` field's syntax.
+- **Raised during Task 7 (2026-11-26); taken on 2026-11-26 as follow-up work:** the sandbox starts Claude Code with permission prompts off (`--dangerously-skip-permissions`, `defaultMode: bypassPermissions`; Task 5 Step 2). The developer disagrees with that default, even in a sandbox, and wants to choose it: ideally their personal Claude settings would be copied into the sandbox, with their default mode of `auto`. To look into: whether `sbx` lets the agent's arguments or settings be changed (e.g. `sbx run … -- --permission-mode auto`, a kit or mixin, a template, or a project `.claude/settings.json`), and how to bring user-level settings, skills and plugins in.
+
+- **Deferred during Task 5 Step 5 (2026-11-25); taken on 2026-11-26 as follow-up work:** herdr doesn't see an agent running in a sandbox. Tested the same day: `sbx` passes OSC codes through, and herdr accepts `ESC ]7501;state=… BEL` from inside a sandbox. A project-level Claude Code hook that writes those codes would restore herdr's status (Task 5 Step 5, option 1). **Decision (2026-11-25): deferred until after the trial.** It's a separate piece of work, to be reusable across projects, and where it lives (each repo, an `sbx` kit or the dotfiles) is a design question of its own. It also needs the `app` field's syntax.
 
 - **Deferred during Task 5 (2026-11-25):** Task 5 Step 4, the opencode checks. The developer isn't using opencode at the moment, so it's low priority. If it's picked up, check opencode's sign-in the same way as Claude's (Step 2).
 
