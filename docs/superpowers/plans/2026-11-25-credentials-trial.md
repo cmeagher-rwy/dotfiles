@@ -233,39 +233,30 @@ Credentials are `sbx` custom secrets scoped to one sandbox and resolved on Windo
     - Option 1 is the cheapest. A first test is whether any OSC code gets through, e.g. a window-title code (OSC 0) sent from inside the sandbox in a herdr pane.
     - **OSC test (2026-11-25, at the developer's request):** Claude started two background herdr terminals with `hc run --bg`, and closed them afterwards. `osc-ctl` ran `printf '\033]0;osc-test-ctl\007'; printf '\033]7501;state=working\007'` directly in WSL, as the control. `osc-sbx` ran the same codes inside `credentials-trial-ro` through `sbx.exe exec -it`. `hc get` showed the same result for both: the title was set (`osc-test-ctl` / `osc-test-sbx`) and the status was `{"state":"working"}`. **`sbx` passes OSC codes through to herdr**, and `ESC ]7501;state=<state> BEL` is accepted (format inferred from herdr's binary, confirmed by the control). The `app` field (herdr shows e.g. `claude-code`) wasn't set and its syntax is still unknown. So option 1 is workable: a project-level Claude Code hook in the sandbox that writes `state=working` / `idle` / `blocked` / `done` to the terminal. Not built.
 
-### Task 6: Storyblok
+### Task 6: Storyblok (slimmed down)
+
+**Decision (2026-11-25; supersedes the six-step version):** Tasks 3 and 4 already showed how Cloudflare credentials work: the scoped secret, the placeholder, the swap on a listed host, the read/write split and the clean-up. Storyblok would mostly retest that, so it's reduced to what's new: **an MCP server reached through a placeholder**, plus one direct Management API call. These are recorded as inferred, not tested:
+- **The read-only token refused on write, and a write session:** these test Storyblok's own permissions (the developer checked them in its UI) and the mechanism Task 4 already showed.
+- **The preview token for the Content Delivery API:** it goes in the query string (`?token=`), and the docs say only request headers are swapped, so a placeholder won't work there. The preview token is read-only, so pass it in as a real value (or find a header the Content Delivery API accepts).
+- **The Storyblok CLI:** its documented `storyblok login --token` saves the token in `~/.storyblok/credentials.json`, so inside a sandbox that would be the real token. Its docs haven't been checked for an environment-variable option.
 
 **Files:**
 - Modify: both READMEs (the space ID)
+- Create, then delete: `.mcp.json` in the test project
 
-- [ ] **Step 1: The developer prepares the space:**
-  - Create or choose a test space with at least one story, and note its preview token's location (Settings → Access Tokens).
-  - In Account settings → Personal access tokens, create two tokens limited to **Only selected spaces → the test space**, each expiring in a month:
-    - `credentials-trial read`: read-only, Stories only
-    - `credentials-trial write`: read-write on Stories, publishing off
-  - Save both tokens, and the preview token, in the Employee vault (the preview token as `credentials-trial storyblok preview`).
-
-  Undo: delete the tokens, the items and, if new, the space.
-- [ ] **Step 2: Claude adds the read-only secrets to `credentials-trial-ro`:**
-  - `STORYBLOK_PERSONAL_ACCESS_TOKEN` for host `mapi.storyblok.com` (or the space's regional Management API host)
-  - `STORYBLOK_PREVIEW_TOKEN` for host `api.storyblok.com`
-  - network rules for both hosts
-- [ ] **Step 3: Claude reads with both:**
-  - **The preview token:** `GET https://api.storyblok.com/v2/cdn/stories?token=$STORYBLOK_PREVIEW_TOKEN&version=draft`. This puts the placeholder in the query string, not a header, so the docs suggest it **won't** be replaced. Record what happens. If it fails, retry with the `Token` header if the Content Delivery API accepts one (check its docs first).
-  - **The read-only management token:** `GET https://mapi.storyblok.com/v1/spaces/<space id>/stories` with `Authorization: $STORYBLOK_PERSONAL_ACCESS_TOKEN` (Review Focus 3). Look up the header format in the Management API docs first.
-
-  Expected: both return at least one story.
-- [ ] **Step 4: Claude tests writes, after describing each and asking:** append ` (trial)` to one story's name, and set it back afterwards.
-  - With the read-only token in `credentials-trial-ro`: expected 401 or 403.
-  - In a `credentials-trial-rw` write session set up as in Task 4: expected to succeed. End the session as in Task 4 Step 6.
-- [ ] **Step 5: Claude tests the Storyblok MCP server through the placeholder:**
-  - In the project's `.mcp.json`, add the hosted server (`https://mcp.storyblok.com/mcp`) with the header `"Authorization": "Bearer ${STORYBLOK_PERSONAL_ACCESS_TOKEN}"`.
-  - Check in Claude Code's docs first that `.mcp.json` headers expand environment variables.
-  - Allow `mcp.storyblok.com` and add it to the secret's hosts.
-  - The developer then asks the agent in `credentials-trial-ro` to list stories through the MCP server. Expected: it works, and any write the MCP server offers is refused.
-
-  Undo: delete `.mcp.json` and remove the host and rule.
-- [ ] **Step 6: Record the CLI finding:** the Storyblok CLI documents only `storyblok login --token`, which saves to `~/.storyblok/credentials.json`, so inside a sandbox it would hold the real token. Check its docs for an environment-variable option before recording it as a gap.
+- [x] **Step 1: The developer prepares one token:** a test space with at least one story, then, under Personal access tokens, one token `credentials-trial read` that's read-only, Stories only, limited to that space, and expiring in a month. Save it as `credentials-trial storyblok read` (an API Credential, with the token in `credential`) in `Employee`. Tell Claude the space ID and region. Undo: delete the token, the item and, if new, the space.
+  - **Done (2026-11-25):** space `329127`, EU. The ID is in both READMEs.
+- [x] **Step 2: Claude checks the docs:** Claude Code's `.mcp.json` header syntax and environment-variable expansion, the Storyblok Management API's host for the region and its `Authorization` format, and the hosted MCP server's URL and auth header.
+  - **Found (2026-11-25):**
+    - **Claude Code** (code.claude.com/docs/en/mcp.md): `headers` on an `"type": "http"` server expand `${VAR}` and `${VAR:-default}`. An unset variable sends the literal `${VAR}`. Names that look like credentials (Claude Code's own, cloud providers', `HTTPS_PROXY`, `NPM_TOKEN` and similar) read as empty in remote `url` and `headers`, but `STORYBLOK_PERSONAL_ACCESS_TOKEN` isn't one of them. Project `.mcp.json` servers need approval in interactive sessions, except in `bypassPermissions` mode with `skipDangerousModePermissionPrompt` set, which the sandbox's settings have. Claude Code honours `HTTPS_PROXY`. The docs don't say whether MCP tool traffic (as opposed to MCP sign-in) uses it.
+    - **Storyblok:** the Management API's host depends on the region (EU `mapi.storyblok.com`, US `api-us.storyblok.com`, CA `api-ca…`, AP `api-ap…`, CN `app.storyblokchina.cn`), with `GET /v1/spaces/:space_id/stories`. Its docs don't give the header format for a personal access token. The hosted MCP server is `https://mcp.storyblok.com/mcp`, with a personal access token as `Authorization: Bearer <token>` (OAuth is recommended). The Content Delivery API documents only `?token=`.
+- [x] **Step 3: Claude adds the secret** to `credentials-trial-ro`: `STORYBLOK_PERSONAL_ACCESS_TOKEN` for the Management API host and the MCP host, with network rules for both. As learned in Tasks 3 to 5: choose the placeholder, set it with `-e` when the sandbox is created (or in `/etc/sandbox-persistent.sh`), then stop and start the sandbox.
+  - **Found (2026-11-26):** one secret covers both hosts (`--host mapi.storyblok.com --host mcp.storyblok.com`), with placeholder `sbx-cs-sbJ4910qC3ulKC69jM`, `1h`. Neither host is on the balanced list, so rules `d1f62b93…` and `a262af24…` were added. The placeholder went into `/etc/sandbox-persistent.sh`, and the sandbox was stopped.
+- [x] **Step 4: Claude reads directly:** `GET /v1/spaces/<space id>/stories` on the Management API with the documented header (Review Focus 3, the bare `Authorization` value), filtered to `{count}`. Expected: at least one story.
+  - **Found (2026-11-26):** `Authorization: <placeholder>` (bare) → HTTP 200, 1 story. `Authorization: Bearer <placeholder>` → HTTP 401 "Unauthorized". **Review Focus 3:** the proxy swaps a placeholder that makes up the whole header value as well as one after `Bearer `. The Management API wants the bare token, which its docs don't say.
+- [x] **Step 5: The MCP test:** Claude adds the hosted server to the project's `.mcp.json` with the placeholder variable in its header. The developer starts Claude Code in `credentials-trial-ro` and asks it to list stories through the MCP server. Expected: it works. Record which proxy path the requests took (`sbx policy log`: `forward` or the MCP gateway). Undo: delete `.mcp.json`, remove the hosts and rules.
+  - **Found (2026-11-26):** **it works.** Claude Code didn't ask to approve the project's `storyblok` server (bypass mode with `skipDangerousModePermissionPrompt`, as the docs say). Asked to use only the MCP server, the agent listed space 329127's one story (`Home`, id 636328865). `sbx policy log` shows `mcp.storyblok.com:443` through the `forward` proxy, the path that swaps credentials, and not the MCP gateway. So `${VAR}` in `.mcp.json` headers plus an `sbx` placeholder works for a remote MCP server that takes a header token, and the real token never entered the VM.
+    - **Also seen:** a `context7` MCP server in the sandbox asked for sign-in; where it comes from wasn't checked (perhaps the developer's claude.ai connectors, through `mcp-proxy.anthropic.com`). Two requests waited for approval: `mcp.context7.com` and `http-intake.logs.us5.datadoghq.com` (probably Claude Code's own telemetry). Claude dismissed both, so they stay blocked.
 
 ### Task 7: Azure (when a subscription is found)
 
@@ -330,6 +321,9 @@ Checked on 2026-11-25 (Task 0):
 | Cloudflare account token `credentials-trial read` (ID `52328581…`, expires 2026-12-25) and 1Password item `credentials-trial cloudflare read` (2026-11-25) | developer | delete both |
 | Cloudflare account token `credentials-trial write` (ID `8966481a…`, DNS Edit, expires 2026-11-26) and 1Password item `credentials-trial cloudflare write` (2026-11-25) | developer | delete both; the token expires by itself |
 | Sandbox `credentials-trial-rw` (shell) on the WSL folder, with secret `sbx-cs-bns9vdF2pHRajE2a` (write item, `1h`), rule `d7be9859…` allowing `api.cloudflare.com`, and the placeholder in its `/etc/sandbox-persistent.sh` (2026-11-25) | Claude | removed by Task 4 Step 6 (`sbx rm`), with its secret and rule |
+| Storyblok personal access token `credentials-trial read` (read-only, Stories, space `329127`) and 1Password item `credentials-trial storyblok read` (2026-11-25) | developer | delete both |
+| Secret `sbx-cs-sbJ4910qC3ulKC69jM` (Storyblok read, `mapi.storyblok.com` and `mcp.storyblok.com`, `1h`), rules `d1f62b93…` and `a262af24…`, and its line in `/etc/sandbox-persistent.sh`, in `credentials-trial-ro` (2026-11-26) | Claude | `sbx secret rm --placeholder sbx-cs-sbJ4910qC3ulKC69jM --sandbox credentials-trial-ro -f`; `sbx policy rm network --sandbox credentials-trial-ro --resource <host>`; remove the line |
+| `.mcp.json` in the WSL test project (Storyblok MCP, `Bearer ${STORYBLOK_PERSONAL_ACCESS_TOKEN}`) (2026-11-26) | Claude | delete the file |
 | Sandbox `credentials-trial-ro` (shell) on the WSL folder, created from a WSL shell; the earlier ones on the Windows folder and from PowerShell were removed (2026-11-25) | Claude | `sbx rm credentials-trial-ro` |
 | `credentials-trial-ro` replaced by a `claude` sandbox of the same name, with the placeholder set by `-e`, the read secret (same placeholder, `1h`) and rule `cca5a8f0-7c74-4f09-a522-8693e259dbce` re-added; the `shell` sandbox's secret and rule `ecf8364c…` went with it (2026-11-25) | Claude | `sbx rm credentials-trial-ro` (removes its secret and rule too) |
 
@@ -339,7 +333,7 @@ Checked on 2026-11-25 (Task 0):
 
 ## Addenda
 
-- **Raised during Task 5 Step 5 (2026-11-25), awaiting the developer's decision:** herdr doesn't see an agent running in a sandbox. Tested the same day: `sbx` passes OSC codes through, and herdr accepts `ESC ]7501;state=… BEL` from inside a sandbox. A project-level Claude Code hook that writes those codes would restore herdr's status (Task 5 Step 5, option 1). Still to decide: build it now or after the trial, and how to set the `app` field.
+- **Deferred during Task 5 Step 5 (2026-11-25):** herdr doesn't see an agent running in a sandbox. Tested the same day: `sbx` passes OSC codes through, and herdr accepts `ESC ]7501;state=… BEL` from inside a sandbox. A project-level Claude Code hook that writes those codes would restore herdr's status (Task 5 Step 5, option 1). **Decision (2026-11-25): deferred until after the trial.** It's a separate piece of work, to be reusable across projects, and where it lives (each repo, an `sbx` kit or the dotfiles) is a design question of its own. It also needs the `app` field's syntax.
 
 - **Deferred during Task 5 (2026-11-25):** Task 5 Step 4, the opencode checks. The developer isn't using opencode at the moment, so it's low priority. If it's picked up, check opencode's sign-in the same way as Claude's (Step 2).
 
