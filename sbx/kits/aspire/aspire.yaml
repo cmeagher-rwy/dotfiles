@@ -1,0 +1,51 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+displayName: Aspire CLI
+description: >-
+  The Aspire CLI at the version a project chooses, installed at build with Aspire's own install script (which checks
+  the download's SHA-512 sum), and the ICU library it needs, installed at creation, with the CLI's telemetry off.
+  See README.md.
+sourceUrl: https://aspire.dev
+
+kind: mixin
+
+args:
+  version:
+    required: true
+    pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
+    description: Aspire CLI release to install, e.g. 13.6.4 (the SDK version in a project's aspire.config.json)
+    buildArg: ASPIRE_VERSION
+
+capabilities:
+  - type: com.docker.sandbox/network-policy@2
+    config:
+      runtime:
+        allow:
+          # NuGet (api.nuget.org and its search hosts), where the CLI finds templates and restores an AppHost's packages.
+          - "*.nuget.org"
+          # Revocation lists for the certificates NuGet packages are signed with, checked when NuGet verifies a signature.
+          - s.symcb.com
+          - s.symcd.com
+          - ts-ocsp.ws.symantec.com
+          - ts-crl.ws.symantec.com
+          - hosts: [www.microsoft.com]
+            methods: [GET, HEAD]
+            paths: [/pkiops/**, /pki/**]
+          # Microsoft's public dotnet9 feed, where the CLI also looks for packages. Bounded to the public project's
+          # paths, by name and by the ID the feed's index uses, as the same host serves private Azure DevOps feeds.
+          - hosts: [pkgs.dev.azure.com]
+            methods: [GET, HEAD]
+            paths: [/dnceng/public/**, /dnceng/9ee6d478-d288-47f7-aacc-f6e6d082ae6d/**]
+
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      install:
+        # A failure is logged and never fails the sandbox's creation.
+        - command: |
+            {
+              echo "== install $(date -u +%FT%TZ)"
+              HOME=/root bash /usr/local/lib/aspire-kit/install-icu.sh || echo "failed: ICU install exited $?"
+            } >> /tmp/aspire.log 2>&1
+            exit 0
+          user: root
+          description: Install ICU, which the Aspire CLI needs

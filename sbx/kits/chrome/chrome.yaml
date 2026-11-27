@@ -1,0 +1,32 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+displayName: Google Chrome
+description: >-
+  Google Chrome stable, from Google's Debian repository, for tools that drive the installed Chrome (Playwright's
+  chrome channel, chrome-devtools-mcp). Installed at creation. See README.md.
+sourceUrl: https://www.google.com/chrome/
+
+kind: mixin
+
+capabilities:
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      install:
+        allow: [dl.google.com]
+      # Chrome calls these in the background each time it starts (sign-in, update checks). Denied outright, they fail
+      # quietly instead of queueing an approval request; a project can't reach them either.
+      runtime:
+        deny: [accounts.google.com, clients2.google.com]
+
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      install:
+        # A failure is logged and never fails the sandbox's creation.
+        - command: |
+            {
+              echo "== install $(date -u +%FT%TZ)"
+              HOME=/root bash /usr/local/lib/chrome/install-chrome.sh || echo "failed: install exited $?"
+            } >> /tmp/chrome.log 2>&1
+            exit 0
+          user: root
+          description: Install Google Chrome from Google's Debian repository

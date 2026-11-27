@@ -1,0 +1,41 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+displayName: Storyblok
+description: >-
+  Network access to a Storyblok region's Management API and to Storyblok's MCP server, and a user-scope MCP server,
+  storyblok-token, that sends the personal access token in STORYBLOK_PERSONAL_ACCESS_TOKEN. The recipe supplies the
+  token as an sbx secret; see README.md.
+sourceUrl: https://www.storyblok.com/docs/tooling/mcp-server/setup
+
+kind: mixin
+
+args:
+  apiHost:
+    default: mapi.storyblok.com
+    enum: [mapi.storyblok.com, api-us.storyblok.com, api-ca.storyblok.com, api-ap.storyblok.com, app.storyblokchina.cn]
+    description: Management API host for the space's region (EU, US, Canada, Australia, China in that order)
+
+capabilities:
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      runtime:
+        allow: ["${{ kit.args.apiHost }}", mcp.storyblok.com]
+
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      install:
+        # The header is stored with the variable's name, which Claude Code expands when it connects, so the token's
+        # value (in a sandbox, an sbx placeholder) is never written to ~/.claude.json. Removing the server first keeps
+        # a second run from failing on the existing name. A failure is logged and never fails the sandbox's creation.
+        - command: |
+            {
+              echo "== install $(date -u +%FT%TZ)"
+              claude=$(command -v claude || echo /home/agent/.local/bin/claude)
+              "$claude" mcp remove storyblok-token --scope user > /dev/null 2>&1 || true
+              "$claude" mcp add --scope user --transport http storyblok-token https://mcp.storyblok.com/mcp \
+                --header 'Authorization: Bearer ${STORYBLOK_PERSONAL_ACCESS_TOKEN}' \
+                && echo "added storyblok-token" || echo "failed: claude mcp add exited $?"
+            } >> /tmp/storyblok.log 2>&1
+            exit 0
+          user: agent
+          description: Register the storyblok-token MCP server

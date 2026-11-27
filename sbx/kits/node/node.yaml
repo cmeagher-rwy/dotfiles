@@ -1,0 +1,16 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+displayName: Node.js
+description: >-
+  Node.js and npm at the version a project chooses, from nodejs.org's official Linux tarball, checked against its
+  published SHA-256 sums. See README.md.
+sourceUrl: https://nodejs.org
+
+kind: mixin
+
+args:
+  version:
+    required: true
+    pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
+    description: Node.js release to install, e.g. 22.23.4 (a project's .nvmrc)
+    buildArg: NODE_VERSION
