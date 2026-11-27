@@ -16,6 +16,12 @@ args:
     description: Leave --dangerously-skip-permissions working ("true"), or turn it off so the user's defaultMode applies ("false")
 
 capabilities:
+  # Claude Code's own operational telemetry, which it sends outside a sandbox too; denied, it queues an approval request.
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      runtime:
+        allow: [http-intake.logs.us5.datadoghq.com, browser-intake-us5-datadoghq.com]
+
   - type: com.docker.sandbox/lifecycle@1
     config:
       install:

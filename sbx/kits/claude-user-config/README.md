@@ -32,6 +32,12 @@ In an `sbxenv.yaml`, each is an `additionalWorkspaces` entry with `readOnly: tru
 
 Skills in `~/.claude/skills` aren't copied: inside a sandbox that folder is `sbx`'s shared skills store, linked in read-only. Add your own skills to the store on the host with `sbx skills import`.
 
+## Hosts it allows
+
+| Host | Why |
+|---|---|
+| `http-intake.logs.us5.datadoghq.com`, `browser-intake-us5-datadoghq.com` | Claude Code's operational telemetry (the two Datadog intake hosts its network docs mention), which it sends outside a sandbox too. Denied, it queues an approval request in every sandbox. Turning telemetry off instead (`DISABLE_TELEMETRY=1`) also turns off Claude Code's feature-flag fetching, and with it synced skills and plugins, among others. |
+
 ## Arguments
 
 | Name | Values | Default | Meaning |

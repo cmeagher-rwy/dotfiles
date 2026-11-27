@@ -133,6 +133,8 @@ Brings a user's Claude Code config into the sandbox at creation.
 4. Add every marketplace named in `extraKnownMarketplaces` or in an enabled plugin's `@<marketplace>` suffix, taking its source from `extraKnownMarketplaces` or `known_marketplaces.json` (a marketplace with neither, such as `anthropic-plugin-directory`, is left to the sandbox's Claude Code, which knew it in the spike); then install every plugin in `enabledPlugins` set to `true`. A failure is logged and doesn't fail the creation.
 5. Write a log to a fixed path (e.g. `/var/log/sbx-kits/` or `/tmp/`) listing what was copied, merged and installed, and what failed.
 
+**Network (decided 2026-11-27):** allows `http-intake.logs.us5.datadoghq.com` and `browser-intake-us5-datadoghq.com`, the two Datadog intake hosts where Claude Code sends its operational telemetry, as it does outside a sandbox; denied, it queued an approval request in every sandbox. Chosen over `DISABLE_TELEMETRY=1`, which also turns off feature-flag fetching and with it synced skills and plugins, among others.
+
 **Never copied:** `.credentials.json`, `history.jsonl`, `sessions/`, `projects/`, `file-history/`, `plugins/cache/`, `plugins/marketplaces/`, `backups/`, telemetry, and anything not on the allowlist.
 
 **Skills in `~/.claude/skills`:** not copied (the folder is `sbx`'s read-only store). The README tells users to add their own skills to the store on the host with `sbx skills import` (shared across sandboxes). The developer's only entry is `synced`, so nothing is lost for them now.
@@ -150,12 +152,25 @@ Part of the plan, done with the developer: go through `settings.json` and `CLAUD
 
 ### `herdr-status` kit (*provisional* name)
 
-Makes herdr show a sandboxed Claude Code's status, through the OSC 7501 codes the trial showed `sbx` passes through.
-- Adds Claude Code hooks that write `ESC ]7501;state=<state> BEL` to the terminal: `UserPromptSubmit` → `working`, `Stop` → `idle`, `Notification` (permission and input prompts) → `blocked`, `StopFailure` → `error`. The exact mapping, the `app` field (so herdr shows it as `claude-code`) and the `kind` for `blocked` come from herdr's own integration or docs; the trial found only the query string `]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth`.
-- **Unverified, first thing to test:** whether a hook command can reach the terminal (e.g. by writing to `/dev/tty`). Hook output is captured by Claude Code, so writing to standard output won't reach herdr.
+Makes herdr show a sandboxed Claude Code's status, and list it with Claude's icon, through the OSC 7501 codes the trial showed `sbx` passes through.
+- **Why it's needed:** Claude Code reports its own status to herdr, but only after herdr answers its `OSC 7501 ; ?` question at startup, and `sbx` doesn't pass the answer back into the sandbox.
+- Adds Claude Code hooks that send `ESC ]7501;state=<state>:app=claude-code[:kind=<kind>] BEL`, matching what Claude Code sends outside a sandbox (decided 2026-11-27, superseding `Stop` → `idle` and `Notification` → `blocked`):
+
+  | Event | Sends |
+  |---|---|
+  | `SessionStart` | `idle` |
+  | `UserPromptSubmit` | `working` |
+  | `PermissionRequest` | `blocked`, `kind=permission` |
+  | `PreToolUse` on `AskUserQuestion`, `Elicitation` | `blocked`, `kind=question` |
+  | `PostToolUse`, `ElicitationResult` | `working` |
+  | `Stop` | `done` |
+  | `StopFailure` | `error` |
+  | `SessionEnd` | `clear` |
+
+- **How it reaches the terminal** (verified 2026-11-27): hooks have no `/dev/tty`, and a hook's `terminalSequence` output doesn't allow OSC 7501, so the script writes to the pty of its nearest parent process that has one (Claude). It writes only when the record changes, and always exits 0, so it can never block a prompt.
 - Merges its hooks into `settings.json` with the same concatenating merge, so it works whichever of the two kits runs first, and on its own.
 - Generic: it does nothing outside herdr, as a terminal that doesn't know OSC 7501 ignores it.
-- **If a hook can't reach the terminal** (decided 2026-11-26): herdr status is deferred and recorded, not worked around. No host-side wrapper around `sbx run`.
+- No host-side wrapper around `sbx run` (decided 2026-11-26).
 
 ### Stack kits for the pilot
 

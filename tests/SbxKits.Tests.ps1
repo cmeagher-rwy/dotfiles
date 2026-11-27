@@ -5,19 +5,21 @@ $ErrorActionPreference = 'Stop'
 
 BeforeDiscovery {
   $script:NoBashOrJq = -not ((Get-Command bash -ErrorAction SilentlyContinue) -and (Get-Command jq -ErrorAction SilentlyContinue))
+  # util-linux's script gives the status script a pty of its own, so it never writes to the terminal running the tests.
+  $script:NoPty = $script:NoBashOrJq -or -not (Get-Command script -ErrorAction SilentlyContinue) -or -not "$(script --version 2>$null)".Contains('util-linux')
 }
 
 BeforeAll {
   Set-StrictMode -Version Latest
   $ErrorActionPreference = 'Stop'
 
-  $script:KitDir = Join-Path $PSScriptRoot '../sbx/kits/claude-user-config'
+  $script:KitsDir = Join-Path $PSScriptRoot '../sbx/kits'
   $script:Fixtures = Join-Path $PSScriptRoot 'fixtures/sbx/claude-user-config'
 
   # Runs a kit script with bash and returns its output lines; throws on a non-zero exit.
   function Invoke-KitScript {
-    param([string]$Name, [string[]]$Arguments, [string[]]$Environment = @())
-    $output = & env @Environment bash (Join-Path $script:KitDir $Name) @Arguments 2>&1
+    param([string]$Name, [string[]]$Arguments, [string[]]$Environment = @(), [string]$Kit = 'claude-user-config')
+    $output = & env @Environment bash (Join-Path $script:KitsDir $Kit $Name) @Arguments 2>&1
     if ($LASTEXITCODE -ne 0) { throw "$Name exited $LASTEXITCODE`: $($output -join "`n")" }
     $output | ForEach-Object { "$_" }
   }
@@ -178,5 +180,109 @@ exit 0
     $recorded | Where-Object { $_ -match 'anthropic-plugin-directory' -and $_ -match 'marketplace add' } | Should -BeNullOrEmpty
     $output | Where-Object { $_ -match '^failed .*dracula@claude-themes' } | Should -Not -BeNullOrEmpty
     & git config --file (Join-Path $fakeHome '.gitconfig') --get-all 'url.https://github.com/.insteadOf' | Should -Be @('git@github.com:', 'ssh://git@github.com/')
+  }
+}
+
+Describe 'herdr-status hooks' -Skip:$NoBashOrJq {
+  BeforeAll {
+    $script:StatusScript = '/usr/local/lib/herdr-status/herdr-status.sh'
+
+    function Invoke-HerdrMerge { param($Case) Invoke-KitScript 'merge-herdr-hooks.sh' @((Join-Path $Case.Dst 'settings.json')) -Kit 'herdr-status' }
+  }
+
+  It "adds a status hook for each event, keeping sbx's" {
+    $case = New-MergeCase
+    Invoke-HerdrMerge $case | Out-Null
+    $settings = Read-Settings $case
+
+    $expected = @(
+      @{ Event = 'SessionStart'; Matcher = $null; Arguments = 'idle' }
+      @{ Event = 'UserPromptSubmit'; Matcher = $null; Arguments = 'working' }
+      @{ Event = 'PermissionRequest'; Matcher = $null; Arguments = 'blocked permission' }
+      @{ Event = 'PreToolUse'; Matcher = 'AskUserQuestion'; Arguments = 'blocked question' }
+      @{ Event = 'Elicitation'; Matcher = $null; Arguments = 'blocked question' }
+      @{ Event = 'PostToolUse'; Matcher = $null; Arguments = 'working' }
+      @{ Event = 'ElicitationResult'; Matcher = $null; Arguments = 'working' }
+      @{ Event = 'Stop'; Matcher = $null; Arguments = 'done' }
+      @{ Event = 'StopFailure'; Matcher = $null; Arguments = 'error' }
+      @{ Event = 'SessionEnd'; Matcher = $null; Arguments = 'clear' }
+    )
+    foreach ($e in $expected) {
+      $groups = @($settings.hooks[$e.Event] | Where-Object { $_.hooks.command -contains "$script:StatusScript $($e.Arguments)" })
+      $groups.Count | Should -Be 1 -Because "$($e.Event) sends $($e.Arguments)"
+      $(if ($groups[0].ContainsKey('matcher')) { $groups[0].matcher }) | Should -Be $e.Matcher -Because "$($e.Event)'s matcher"
+    }
+    Get-HookCommand $settings 'Stop' | Should -Contain '/usr/local/bin/sbx-claude-hook claude'
+  }
+
+  It 're-running adds nothing' {
+    $case = New-MergeCase
+    Invoke-HerdrMerge $case | Out-Null
+    $first = Get-Content -Raw (Join-Path $case.Dst 'settings.json')
+    Invoke-HerdrMerge $case | Out-Null
+    Get-Content -Raw (Join-Path $case.Dst 'settings.json') | Should -Be $first
+  }
+
+  It "both kits' hooks are kept, whichever merges first" {
+    foreach ($herdrFirst in $true, $false) {
+      $case = New-MergeCase
+      if ($herdrFirst) { Invoke-HerdrMerge $case | Out-Null; Invoke-Merge $case | Out-Null }
+      else { Invoke-Merge $case | Out-Null; Invoke-HerdrMerge $case | Out-Null }
+      $settings = Read-Settings $case
+      $because = if ($herdrFirst) { 'herdr-status merged first' } else { 'claude-user-config merged first' }
+      Get-HookCommand $settings 'Stop' | Should -Contain '/usr/local/bin/sbx-claude-hook claude' -Because $because
+      Get-HookCommand $settings 'Stop' | Should -Contain "$script:StatusScript done" -Because $because
+      Get-HookCommand $settings 'SessionStart' | Should -Contain "bash '/home/user/.claude/hooks/herdr-agent-state.sh' session" -Because $because
+      Get-HookCommand $settings 'SessionStart' | Should -Contain "$script:StatusScript idle" -Because $because
+    }
+  }
+}
+
+Describe 'herdr-status script' -Skip:$NoPty {
+  BeforeAll {
+    # Runs each command line under a pty of its own and returns the OSC 7501 records written to that pty, in order.
+    function Invoke-UnderPty {
+      param([string[]]$Commands, [string]$TempDir)
+      $root = Join-Path $TestDrive ([guid]::NewGuid())
+      New-Item -ItemType Directory -Path $root | Out-Null
+      $typescript = Join-Path $root 'typescript'
+      $status = Join-Path $script:KitsDir 'herdr-status/herdr-status.sh'
+      $lines = $Commands | ForEach-Object { "bash '$status' $_ </dev/null; echo `"exit `$?`"" }
+      & env "TMPDIR=$TempDir" script --quiet --return --command ($lines -join '; ') $typescript | Out-Null
+      $text = Get-Content -Raw $typescript
+      [pscustomobject]@{
+        Records = @([regex]::Matches($text, "\x1b\]7501;([^\x07]*)\x07") | ForEach-Object { $_.Groups[1].Value })
+        Exits = @([regex]::Matches($text, 'exit (\d+)') | ForEach-Object { $_.Groups[1].Value })
+      }
+    }
+  }
+
+  It "writes Claude's status to its terminal, only when it changes" {
+    $temp = Join-Path $TestDrive ([guid]::NewGuid())
+    New-Item -ItemType Directory -Path $temp | Out-Null
+    $result = Invoke-UnderPty -TempDir $temp -Commands 'idle', 'working', 'working', 'blocked permission', 'working', 'done', 'clear', 'idle'
+    $result.Records | Should -Be @(
+      'state=idle:app=claude-code'
+      'state=working:app=claude-code'
+      'state=blocked:app=claude-code:kind=permission'
+      'state=working:app=claude-code'
+      'state=done:app=claude-code'
+      'state=clear'
+      'state=idle:app=claude-code'
+    )
+    $result.Exits | Should -Be @('0', '0', '0', '0', '0', '0', '0', '0')
+  }
+
+  It 'exits 0 when something fails, and logs it' {
+    # A file where the state folder should be, and a state it doesn't know.
+    $temp = Join-Path $TestDrive ([guid]::NewGuid())
+    New-Item -ItemType Directory -Path $temp | Out-Null
+    New-Item -ItemType File -Path (Join-Path $temp 'herdr-status') | Out-Null
+    $result = Invoke-UnderPty -TempDir $temp -Commands 'working', 'sleeping'
+    $result.Records | Should -Be @('state=working:app=claude-code')
+    $result.Exits | Should -Be @('0', '0')
+    $log = Get-Content (Join-Path $temp 'herdr-status.log')
+    $log | Where-Object { $_ -match 'sleeping' } | Should -Not -BeNullOrEmpty
+    $log | Where-Object { $_ -match 'could not save' } | Should -Not -BeNullOrEmpty
   }
 }

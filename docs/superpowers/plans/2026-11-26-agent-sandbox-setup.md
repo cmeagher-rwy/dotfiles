@@ -86,14 +86,28 @@
 
 **Interfaces:**
 - Consumes: Task 1's hook merge rule.
-- Produces: `/usr/local/lib/herdr-status/herdr-status.sh <state>`, writing `ESC ]7501;state=<state>[;…] BEL` to `/dev/tty`, silently doing nothing if `/dev/tty` can't be opened; `merge-herdr-hooks.sh <settings.json>`.
+- Produces: `/usr/local/lib/herdr-status/herdr-status.sh <state> [<kind>]`, writing `ESC ]7501;state=<state>:app=claude-code[:kind=<kind>] BEL` to the pty of the nearest parent process that has one (Claude), only when the record differs from the last one sent to that pty, and always exiting 0; `merge-herdr-hooks.sh <settings.json>`. (Changed 2026-11-27 from writing to `/dev/tty`, after Steps 1 and 2.)
 
-- [ ] **Step 1: Go/no-go spike.** In a throwaway `claude` sandbox run from a herdr pane by the developer, Claude adds (via `sbx exec`, to the sandbox's own settings) a `UserPromptSubmit` hook `printf '\033]7501;state=working\007' > /dev/tty` and a `Stop` hook for `idle`. The developer sends a prompt and reports whether herdr's tab shows the agent working, then idle. **If not:** stop this task, record the result, add "herdr status for sandboxed agents" to the dotfiles `TODO.md` as deferred, and go to Task 3 (decided 2026-11-26: no host-side wrapper).
-- [ ] **Step 2: Find the `app` field and the `kind` for `blocked`:** read herdr's docs and the herdr skill in `claude/.claude/local-plugins/herdr/`; if neither says, try `state=working;app=claude-code` from the spike sandbox and read `hc get` (as in the trial). Record what's found; if unknown, send `state` only.
-- [ ] **Step 3: Write the failing tests:** `merge-herdr-hooks.sh` on an `sbx` settings fixture adds `UserPromptSubmit` → `working`, `Stop` → `idle`, `Notification` (matcher `permission_prompt|idle_prompt|elicitation_dialog`) → `blocked`, `StopFailure` → `error`, each calling `/usr/local/lib/herdr-status/herdr-status.sh`; keeps `sbx`'s hooks; running it twice adds nothing. Run them; expected FAIL.
-- [ ] **Step 4: Implement** the two scripts, Dockerfile (`FROM scratch` + `COPY --chmod=0755`) and descriptor (install hook as `agent`). Run the tests; expected PASS.
-- [ ] **Step 5: Order check (Review Focus 5):** Claude creates two sandboxes with both kits, `--kit` in each order, and checks both hook sets are in each `settings.json`. Remove both.
-- [ ] **Step 6: The developer** starts a sandbox with both kits from a herdr pane, and confirms the tab shows working, idle and blocked (trigger a permission prompt in auto mode, e.g. ask for a command auto mode asks about). Claude removes it.
+- [x] **Step 1: Go/no-go spike.** In a throwaway `claude` sandbox run from a herdr pane by the developer, Claude adds (via `sbx exec`, to the sandbox's own settings) a `UserPromptSubmit` hook `printf '\033]7501;state=working\007' > /dev/tty` and a `Stop` hook for `idle`. The developer sends a prompt and reports whether herdr's tab shows the agent working, then idle. **If not:** stop this task, record the result, add "herdr status for sandboxed agents" to the dotfiles `TODO.md` as deferred, and go to Task 3 (decided 2026-11-26: no host-side wrapper).
+  - **Found (2026-11-27): go, but not through `/dev/tty`.** Claude Code starts hooks with no controlling terminal, so `> /dev/tty` failed (`cannot create /dev/tty: No such device or address`), and because the hook exited non-zero, Claude Code blocked the prompt. Claude itself is on a pty inside the sandbox (`/dev/pts/0`, owned by `agent`), so a hook script that walks up its parent processes to the first one whose stdin is a pty (Claude, the hook's parent) and writes there works: the developer saw the tab show working, then idle, with no hook error, and herdr's notification on finishing. The one difference from Claude outside a sandbox: herdr's agents list showed the plain terminal icon, not Claude's. The kit's script must always exit 0, so a failure can't block a prompt.
+- [x] **Step 2: Find the `app` field and the `kind` for `blocked`:** read herdr's docs and the herdr skill in `claude/.claude/local-plugins/herdr/`; if neither says, try `state=working;app=claude-code` from the spike sandbox and read `hc get` (as in the trial). Record what's found; if unknown, send `state` only.
+  - **Found (2026-11-27):**
+    - Claude Code 2.1.332 sends OSC 7501 itself, as `ESC ]7501;state=<state>:app=claude-code[:kind=<kind>][:msg=<what it's doing>] BEL` (fields joined by `:`), and `state=clear` on exit; it only does so after the terminal answers its `OSC 7501 ; ?` question at startup. herdr answers it in plain WSL (`]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth`), but the answer never reaches a program inside the sandbox (`sbx exec -it` in a herdr terminal: no reply in 10 seconds), so Claude Code in a sandbox stays silent. Claude Code has no setting to skip the question. Output does reach herdr.
+    - `app=claude-code` sent from inside the sandbox makes `hc ls` list the terminal's agent as `claude-code` instead of `sbx.exe` (`hc get`: `"status":{"app":"claude-code","state":"working"}`).
+    - Claude Code outside a sandbox reports `done` when a turn ends (`hc get` on a native terminal: `{"app":"claude-code","state":"done"}`), not `idle`. `kind` is one of `permission`, `question`, `auth`, sent only with `blocked`.
+    - The herdr skill and herdr's docs don't describe the format; it's from Claude Code's own code and herdr-core's built-in help.
+- [x] **Step 3: Write the failing tests:**
+  - `merge-herdr-hooks.sh` on an `sbx` settings fixture adds, each calling `/usr/local/lib/herdr-status/herdr-status.sh`: `SessionStart` → `idle`; `UserPromptSubmit` → `working`; `PermissionRequest` → `blocked permission`; `PreToolUse` (matcher `AskUserQuestion`) → `blocked question`; `Elicitation` → `blocked question`; `PostToolUse` and `ElicitationResult` → `working`; `Stop` → `done`; `StopFailure` → `error`; `SessionEnd` → `clear`. It keeps `sbx`'s hooks, and running it twice adds nothing.
+  - Merged with `claude-user-config`'s merge in either order, both sets of hooks are there (Review Focus 5, without a sandbox).
+  - `herdr-status.sh`, run under a pty (`script`), writes the record; doesn't write the same record twice in a row; writes again when it changes; and with no pty, exits 0 and logs it.
+  - Run them; expected FAIL.
+  - Mapping decided 2026-11-27 (supersedes `Stop` → `idle` and the `Notification` → `blocked` rows): it matches what Claude Code reports outside a sandbox, `SessionStart` lists the terminal as Claude from launch, the three `blocked` events fire as the prompt appears (`Notification` waits about six seconds), and `PostToolUse` and `ElicitationResult` return it to `working` once answered.
+- [x] **Step 4: Implement** the two scripts, Dockerfile (`FROM scratch` + `COPY --chmod=0755`) and descriptor (install hook as `agent`). Run the tests; expected PASS.
+- [x] **Step 5: Order check (Review Focus 5):** Claude creates two sandboxes with both kits, `--kit` in each order, and checks both hook sets are in each `settings.json`. Remove both.
+  - **Found (2026-11-27):** both sandboxes ended with every hook: `sbx`'s, the user's (herdr's own `SessionStart` hook) and all ten status hooks, and no failures in either log. But `sbx` ran `claude-user-config` first in both, whichever order `--kit` named them in, so the reverse order can't be checked in a real sandbox. The Pester test covers both orders.
+- [x] **Step 6: The developer** starts a sandbox with both kits from a herdr pane, and confirms herdr lists it with Claude's icon from launch, and the tab shows working, done and blocked, then working again once a prompt is answered (trigger a permission prompt in auto mode, e.g. ask for a command auto mode asks about, and a question with `AskUserQuestion`). Claude removes it.
+  - **Found (2026-11-27):** the developer confirmed Claude's icon from launch; working then done; blocked for an `AskUserQuestion` question, then working once answered; and blocked for a permission prompt, then working and done once approved; with no hook errors. In auto mode the first permission test asked for nothing (the agent saw there was nothing to do), so it was run in default mode, creating a file. The sandbox's log showed no failures, and `clear` was the last record sent on exit.
+  - **Found (2026-11-27):** removing the sandbox cleared one pending network request, never allowed: `http-intake.logs.us5.datadoghq.com:443`, Claude Code's operational telemetry (its code posts `tengu_…` events there). **Decision (developer, 2026-11-27):** allow it in the `claude-user-config` kit (`network-policy@1`, runtime), rather than set `DISABLE_TELEMETRY=1`, which also turns off feature-flag fetching (synced skills and plugins, the advisor tool, MCP tasks, Code Mode and more, per Claude Code's env-vars docs). Checked with `sbx policy check network --sandbox`: allowed in a sandbox with the kit, by the kit's rule; still denied globally. Claude Code's code names a second Datadog host, `browser-intake-us5-datadoghq.com`, not seen requested; the developer chose to allow it too, as Claude Code's network docs say it uses two Datadog intake hosts (the names come from its code).
 
 ### Task 3: Stack kits for the pilot
 
@@ -184,6 +198,11 @@ Checked 2026-11-27 (Task 0), from a WSL shell:
 |---|---|---|
 | Sandbox `sbx-capture` (plain `claude`, empty scratch folder), to copy `sbx`'s generated `settings.json` for the test fixtures (2026-11-27) | Claude | removed the same day |
 | Sandbox `claude-user-config-check` (Task 1 Steps 6 and 7), created four times | Claude | removed 2026-11-27 |
+| Sandbox `herdr-spike` (plain `claude`, empty scratch folder), with status hooks added to its own `settings.json` (Task 2 Steps 1 and 2) | Claude | removed 2026-11-27 |
+| Four short herdr terminals (`osc-ctl`, `osc-sbx`, `osc-sbx2`, `osc-app`) for the OSC 7501 probe (Task 2 Step 2) | Claude | closed and removed 2026-11-27 |
+| Sandboxes `herdr-order-a` and `herdr-order-b` (both kits, `--kit` in each order; Task 2 Step 5) | Claude | removed 2026-11-27 |
+| Sandbox `herdr-status-check` (both kits; Task 2 Step 6) | Claude | removed 2026-11-27 |
+| Sandbox `claude-user-config-check` again, twice, to check the kit's network rule (`sbx policy check network --sandbox`) | Claude | removed 2026-11-27 |
 
 ## Config review
 
@@ -196,6 +215,27 @@ Checked 2026-11-27 (Task 0), from a WSL shell:
 ## Result
 
 (Task 8.)
+
+## Addenda
+
+Work raised during the plan and deferred, with the decision on each.
+
+- **Document how the `herdr-status` hooks work** (raised 2026-11-27, Task 2; deferred by the developer): a write-up to fix them from if Claude Code, herdr or `sbx` changes. It should cover:
+  - the OSC 7501 record format and where it came from (Claude Code's own code and herdr-core's built-in help, as neither documents it);
+  - why Claude Code's own herdr support stays off in a sandbox (the unanswered `OSC 7501 ; ?` question);
+  - why the hook writes to Claude's pty through its parent processes, rather than `/dev/tty` (unavailable to hooks) or the `terminalSequence` hook output (its allowlist rejects OSC 7501);
+  - the assumptions each step rests on, what breaks if one changes, and how to check (the kit's log, `hc get <terminal>`, the probe used in Step 2).
+- **Report to Docker: `sbx` drops terminal replies** (raised 2026-11-27, Task 2; deferred by the developer; reporting it is the developer's step). A summary to report:
+  - **What happens:** a program inside a sandbox, attached with `sbx run` or `sbx exec -it`, gets no reply when it queries the terminal. Output escape codes reach the host terminal, but the terminal's answer never comes back into the sandbox.
+  - **Repro (`sbx` 0.54.1, Windows, called from WSL, in herdr):** inside `sbx exec -it <sandbox> bash`, run `printf '\033]7501;?\007'; read -r -s -t 10 -d $'\a' r; printf '%q\n' "$r"`. Outside a sandbox, in the same terminal, it prints `$'\E]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth'`. Inside, it prints `''` after 10 seconds, and nothing arrives late.
+  - **Effect:** programs that detect terminal features by asking switch them off. Claude Code asks `OSC 7501 ; ?` at startup to decide whether to report its status to the terminal, so herdr can't show the status of a sandboxed Claude Code. Its other queries (XTVERSION, `CSI ? u`, DECRPM) are likely affected too (not tested).
+  - **Asked for:** forward the host terminal's replies to the sandboxed program's input, as SSH and tmux do.
+  - **Once fixed:** Claude Code reports its own status, and the `herdr-status` kit can be retired.
+- **Report to Anthropic: allow OSC 7501 in a hook's `terminalSequence`** (raised 2026-11-27, Task 2; deferred by the developer; reporting it is the developer's step). A summary to report:
+  - **What happens:** a hook's `terminalSequence` output only accepts OSC 0/1/2/9/99/777 and BEL, and ignores the whole field otherwise. OSC 7501, the program-status code Claude Code itself sends to terminals such as herdr, is rejected.
+  - **Why it matters:** where Claude Code doesn't send OSC 7501 itself (a terminal that can't answer its `OSC 7501 ; ?` question, such as one attached through Docker Sandboxes), a hook can't send it either. Hooks have no `/dev/tty`, so the only way left is to find Claude's pty through `/proc` and write to it outside Claude Code's output path.
+  - **Asked for:** allow `OSC 7501` (status records only) in `terminalSequence`.
+  - **Once allowed:** the `herdr-status` script returns its record as `terminalSequence` and drops the `/proc` walk.
 
 ## Basis
 
@@ -210,7 +250,12 @@ New claims beyond the spec's spike findings:
 | `sbx` writes `CLAUDE.md`'s guidance after install hooks, keeping text outside its markers | Verified | Task 1 Step 6 (empty `.CLAUDE.sbx.md`, final order); `agent-context@2` spec |
 | Claude Code probes `ssh -T git@github.com` before an `owner/repo` plugin clone; `CLAUDE_CODE_PLUGIN_PREFER_HTTPS=1` skips it | Verified | code.claude.com docs (env vars, plugin troubleshooting); fake `ssh` in Task 1 Step 6 |
 | Claude Code expands `${VAR}` in user-scope MCP headers | Unverified | Task 3 Step 4 checks the docs; fallback writes the placeholder |
-| A hook can reach the terminal through `/dev/tty` | Unverified | Task 2 Step 1, go/no-go |
+| A hook can reach the terminal through `/dev/tty` | Contradicted | Task 2 Step 1: `cannot create /dev/tty`; Claude Code's hooks docs say `/dev/tty` is unavailable to hooks |
+| A hook can write to Claude's pty, found through its parent processes, and herdr reads it | Verified | Task 2 Step 1, from a herdr pane |
+| A hook's `terminalSequence` output can't carry OSC 7501 | Verified | code.claude.com hooks reference (allowlist: OSC 0/1/2/9/99/777, BEL) |
+| Claude Code sends OSC 7501 itself only after the terminal answers `OSC 7501 ; ?`; the answer doesn't get through `sbx` | Verified | Claude Code 2.1.332's code; probe through `sbx exec -it` in herdr (Task 2 Step 2) |
+| OSC 7501 records are `key=value` fields joined by `:`, with `app=claude-code` giving herdr's Claude icon | Verified | Claude Code's code; `hc get`, and the developer saw the icon (Task 2 Step 2) |
+| `PermissionRequest`, `Elicitation`, `ElicitationResult`, `SessionEnd`, and `Notification`'s six-second delay | Verified | code.claude.com hooks reference |
 | Kit `source` can be an absolute `\\wsl.localhost\…` path in the Windows-home defaults file | Unverified | Task 4 Step 1, with `sbx env plan` |
 | The pilot's Playwright config uses `channel: 'chrome'`, and its visual baselines are all `*-darwin.png` | Verified | read `playwright.config.ts`; 36 `*-darwin.png` under `e2e/` |
 | The `storyblok` plugin's MCP server uses OAuth (no header) | Verified | its `.mcp.json` in the plugin cache: `type: http`, URL only |
