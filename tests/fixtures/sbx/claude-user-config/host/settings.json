@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "env": {
+    "CLAUDE_CODE_PLUGIN_DIRS": "/home/user/dotfiles/claude/.claude/local-plugins"
+  },
+  "permissions": {
+    "defaultMode": "auto",
+    "deny": [
+      "Read(~/.secrets)"
+    ]
+  },
+  "model": null,
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "^(startup|resume|clear|compact|fork)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash '/home/user/.claude/hooks/herdr-agent-state.sh' session",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "statusLine": {
+    "type": "command",
+    "command": "input=$(cat); basename \"$(echo \"$input\" | jq -r '.workspace.current_dir')\""
+  },
+  "enabledPlugins": {
+    "superpowers@claude-plugins-official": true,
+    "dracula@claude-themes": true,
+    "chrome-devtools-mcp@claude-plugins-official": true,
+    "context7@anthropic-plugin-directory": true,
+    "retired@storyblok": false
+  },
+  "extraKnownMarketplaces": {
+    "storyblok": {
+      "source": {
+        "source": "github",
+        "repo": "storyblok/agent-plugin"
+      }
+    },
+    "claude-themes": {
+      "source": {
+        "source": "github",
+        "repo": "matcra587/claude-themes"
+      }
+    },
+    "cloudflare": {
+      "source": {
+        "source": "github",
+        "repo": "cloudflare/skills"
+      }
+    }
+  }
+}

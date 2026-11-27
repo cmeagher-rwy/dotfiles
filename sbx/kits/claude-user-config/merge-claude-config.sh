@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Merges a user's Claude Code config, staged read-only in <src-dir>, over the one sbx wrote in <dst-dir>.
+# Usage: merge-claude-config.sh <src-dir> <dst-dir> <allow-bypass:true|false>
+# Also turns bypass-permissions mode off (unless allowed) and makes Claude Code clone plugins over HTTPS.
+# Prints one line per item merged, set or skipped. Every input in <src-dir> is optional.
+
+if [[ $# -ne 3 || ( "$3" != true && "$3" != false ) ]]; then
+  echo "usage: merge-claude-config.sh <src-dir> <dst-dir> <allow-bypass:true|false>" >&2
+  exit 2
+fi
+src=$1
+dst=$2
+allow_bypass=$3
+
+# Prints the JSON file's contents, or {} when it's missing.
+read_json() {
+  if [[ -f "$1" ]]; then cat "$1"; else echo '{}'; fi
+}
+
+# settings.json: sbx's, then the user's, then the sandbox overlay. Hook lists are concatenated per event, keeping
+# the first of any hook whose matcher and command repeat, so sbx's own hooks stay and a re-run adds nothing.
+merge_settings() {
+  jq -n \
+    --argjson sbx "$(read_json "$dst/settings.json")" \
+    --argjson user "$(read_json "$src/settings.json")" \
+    --argjson overlay "$(read_json "$src/settings.sandbox.json")" \
+    --arg allow_bypass "$allow_bypass" '
+    # A null in the user'"'"'s files means "not set", so it must not replace sbx'"'"'s value.
+    def drop_nulls: if type == "object" then with_entries(select(.value != null) | .value |= drop_nulls) else . end;
+    def without_repeats:
+      reduce .[] as $group ({seen: [], groups: []};
+        ($group.matcher // "") as $m
+        | .seen as $seen
+        | [($group.hooks // [])[] | select(([$m, .command] | IN($seen[])) | not)] as $new
+        | if ($new | length) == 0 then .
+          else .groups += [$group + {hooks: $new}] | .seen += [$new[] | [$m, .command]]
+          end)
+      | .groups;
+    ($user | drop_nulls) as $u
+    | ($overlay | drop_nulls) as $o
+    | (reduce ([$sbx, $u, $o][] | (.hooks // {}) | to_entries[]) as $e ({}; .[$e.key] += $e.value)
+       | map_values(without_repeats)) as $hooks
+    | ($sbx * $u * $o)
+    | if ($hooks | length) > 0 then .hooks = $hooks else . end
+    | if $allow_bypass == "true" then . else .permissions.disableBypassPermissionsMode = "disable" end
+    # A sandbox has no SSH key for GitHub, so skip Claude Code'"'"'s SSH probe, which waits on a network approval.
+    | if .env.CLAUDE_CODE_PLUGIN_PREFER_HTTPS == null then .env.CLAUDE_CODE_PLUGIN_PREFER_HTTPS = "1" else . end
+  ' > "$dst/settings.json.tmp"
+  mv "$dst/settings.json.tmp" "$dst/settings.json"
+
+  for name in settings.json settings.sandbox.json; do
+    if [[ -f "$src/$name" ]]; then echo "merged $name"; else echo "skipped $name: not found"; fi
+  done
+  if [[ "$allow_bypass" == true ]]; then echo "left bypass mode as configured"; else echo "disabled bypass mode"; fi
+  echo "set Claude Code to clone plugins over HTTPS"
+}
+
+# CLAUDE.md: sbx's guidance, then the user's own instructions and the overlay under one heading. sbx's original is
+# kept beside it on the first run, so a re-run rebuilds the same file rather than appending again.
+merge_claude_md() {
+  local original="$dst/.CLAUDE.sbx.md" parts=()
+  if [[ ! -f "$original" ]]; then
+    if [[ -f "$dst/CLAUDE.md" ]]; then cp "$dst/CLAUDE.md" "$original"; else : > "$original"; fi
+  fi
+  for name in CLAUDE.md CLAUDE.sandbox.md; do
+    if [[ -f "$src/$name" ]]; then parts+=("$src/$name"); else echo "skipped $name: not found"; fi
+  done
+
+  {
+    cat "$original"
+    if [[ ${#parts[@]} -gt 0 ]]; then
+      printf '\n# The user'"'"'s own instructions\n'
+      for part in "${parts[@]}"; do
+        printf '\n'
+        cat "$part"
+      done
+    fi
+  } > "$dst/CLAUDE.md.tmp"
+  mv "$dst/CLAUDE.md.tmp" "$dst/CLAUDE.md"
+  for part in "${parts[@]}"; do echo "merged $(basename "$part")"; done
+}
+
+merge_settings
+merge_claude_md

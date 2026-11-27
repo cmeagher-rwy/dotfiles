@@ -1,0 +1,36 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+displayName: Claude Code user config
+description: >-
+  Brings a user's own Claude Code config into a claude sandbox at creation: merges their settings.json and
+  CLAUDE.md (and an optional sandbox overlay) over the ones sbx writes, turns bypass-permissions mode off, and
+  installs the marketplace plugins their settings enable. The recipe mounts the config read-only at
+  /opt/host-claude; see README.md.
+
+kind: mixin
+
+args:
+  allowBypass:
+    default: "false"
+    enum: ["true", "false"]
+    description: Leave --dangerously-skip-permissions working ("true"), or turn it off so the user's defaultMode applies ("false")
+
+capabilities:
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      install:
+        # Runs after the claude kit's own install hooks, which write ~/.claude/settings.json and CLAUDE.md.
+        # A failure is logged and never fails the sandbox's creation.
+        - command: |
+            log=/tmp/claude-user-config.log
+            lib=/usr/local/lib/claude-user-config
+            {
+              echo "== merge $(date -u +%FT%TZ)"
+              bash "$lib/merge-claude-config.sh" /opt/host-claude /home/agent/.claude '${{ kit.args.allowBypass }}' || echo "failed: merge exited $?"
+              echo "== plugins $(date -u +%FT%TZ)"
+              bash "$lib/install-claude-plugins.sh" /home/agent/.claude/settings.json /opt/host-claude/plugins/known_marketplaces.json || echo "failed: plugin install exited $?"
+              echo "== done $(date -u +%FT%TZ)"
+            } >> "$log" 2>&1
+            exit 0
+          user: agent
+          description: Merge the user's Claude Code config and install their plugins
