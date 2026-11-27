@@ -37,7 +37,7 @@
 
 **Files:** none.
 
-- [ ] **Step 1: Claude runs read-only checks** and records them under **Already present**: `sbx.exe version`; `sbx.exe ls`; `sbx.exe secret ls`; `sbx.exe settings get` for `kit.allowLocalKits`, `kit.allowedSources`, `skills.defaultMode`, `env.rememberHostCommands`; whether `C:\Users\<user>\.sbxenv.yaml` exists; `ls ~/.claude/skills ~/.claude/hooks`; `node --version` and `aspire --version` on WSL (for comparison). Expected: no sandboxes, only the global `anthropic` secret, local kits allowed.
+- [x] **Step 1: Claude runs read-only checks** and records them under **Already present**: `sbx.exe version`; `sbx.exe ls`; `sbx.exe secret ls`; `sbx.exe settings get` for `kit.allowLocalKits`, `kit.allowedSources`, `skills.defaultMode`, `env.rememberHostCommands`; whether `C:\Users\<user>\.sbxenv.yaml` exists; `ls ~/.claude/skills ~/.claude/hooks`; `node --version` and `aspire --version` on WSL (for comparison). Expected: no sandboxes, only the global `anthropic` secret, local kits allowed.
 
 ### Task 1: `claude-user-config` kit
 
@@ -161,7 +161,16 @@
 
 ## Already present
 
-(Task 0.)
+Checked 2026-11-27 (Task 0), from a WSL shell:
+
+- **`sbx.exe` isn't on WSL's `PATH`** in this session, so it's called by its full path, `/mnt/c/Users/<user>/AppData/Local/DockerSandboxes/bin/sbx.exe`, as in the trial. The steps below write `sbx.exe` for short.
+- `sbx version`: v0.54.1 (`3df896d5784200e8dfe6dca28ebd7102fe064169`).
+- `sbx ls`: no sandboxes.
+- `sbx secret ls`: only the global `anthropic` service secret (OAuth configured).
+- `sbx settings get`: `kit.allowLocalKits` `true`; `kit.allowedSources` `["docker.io/","dhi.io/"]`; `skills.defaultMode` `readonly`; `env.rememberHostCommands` `false`.
+- `C:\Users\<user>\.sbxenv.yaml`: doesn't exist.
+- `~/.claude/skills`: only `synced`. `~/.claude/hooks`: only `herdr-agent-state.sh`.
+- On WSL, for comparison: `node` v26.13.1; `aspire` 13.6.5 (the pilot's `aspire.config.json` names SDK `13.6.4`).
 
 ## Changes on this machine
 
