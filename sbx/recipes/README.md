@@ -51,9 +51,9 @@ bindings:
 | Kit | Service | Variable | Hosts to bind |
 |---|---|---|---|
 | `context7` | `context7` | `CONTEXT7_API_KEY` | `mcp.context7.com` |
-| `storyblok` | `storyblok` | `STORYBLOK_PERSONAL_ACCESS_TOKEN` | the kit's `apiHost` (default `mapi.storyblok.com`), `mcp.storyblok.com` |
+| `storyblok` | `storyblok` | `STORYBLOK_TOKEN` | the kit's `apiHost` (default `mapi.storyblok.com`), `mcp.storyblok.com` |
 
-- **`refresh: 1h`:** `sbx` holds the value for up to an hour. Without it, `sbx` asks 1Password on every request to the host, which takes several seconds each time.
+- **`refresh`:** how long `sbx` holds a resolved value before asking 1Password again. A service secret's default is 55 minutes; the examples set `1h` explicitly. `on-demand` asks on every request, which takes several seconds each time.
 - **`op://` names** can hold only letters, digits, `-`, `_`, `.` and spaces (quote a reference with spaces). For any other character, such as brackets, rename the item or use its ID ([1Password's syntax](https://www.1password.dev/cli/secret-reference-syntax)). `sbx env plan` doesn't resolve references, so a bad one shows only when the sandbox is created.
 - **1Password** asks once to allow `sbx` (and `wslhost`, when `sbx.exe` runs from WSL), and again after a while.
 - **Scope:** a secret belongs to its sandbox and is removed with it. A binding is saved in `sbx`'s global `credentials.yaml` and stays after `sbx env rm` unless you pass `--prune-bindings`, which removes the whole binding for each service the file names, including for other sandboxes.

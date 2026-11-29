@@ -34,6 +34,10 @@ env:
   GIT_CONFIG_COUNT: "1"
   GIT_CONFIG_KEY_0: core.fileMode
   GIT_CONFIG_VALUE_0: "false"
+  # The Storyblok CLI logs in from these and the storyblok kit's STORYBLOK_TOKEN when all three are set. The region
+  # matches the kit's apiHost (eu, us, ca, ap or cn); the CLI only stores the login, so any value works.
+  STORYBLOK_REGION: eu
+  STORYBLOK_LOGIN: sandbox
 
 # The dev server, so a browser on the host can reach it.
 ports:

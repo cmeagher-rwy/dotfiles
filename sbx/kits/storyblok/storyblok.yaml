@@ -22,13 +22,13 @@ capabilities:
         allow: ["${{ kit.args.apiHost }}", mcp.storyblok.com]
 
   # The proxy sets the header on each request to these hosts. The Management API takes the bare token; the MCP server
-  # takes it as a bearer token.
+  # takes it as a bearer token. STORYBLOK_TOKEN is the variable the Storyblok CLI reads, so the CLI gets the stand-in too.
   - type: com.docker.sandbox/credential@1
     config:
       service: storyblok
       phase: runtime
       apiKey:
-        name: STORYBLOK_PERSONAL_ACCESS_TOKEN
+        name: STORYBLOK_TOKEN
         proxyManaged: true
         inject:
           - {domain: "${{ kit.args.apiHost }}", header: Authorization, format: "%s"}
@@ -48,7 +48,7 @@ capabilities:
               claude=$(command -v claude || echo /home/agent/.local/bin/claude)
               "$claude" mcp remove storyblok-token --scope user > /dev/null 2>&1 || true
               "$claude" mcp add --scope user --transport http storyblok-token https://mcp.storyblok.com/mcp \
-                --header 'Authorization: Bearer ${STORYBLOK_PERSONAL_ACCESS_TOKEN}' \
+                --header 'Authorization: Bearer ${STORYBLOK_TOKEN}' \
                 && echo "added storyblok-token" || echo "failed: claude mcp add exited $?"
             } >> /tmp/storyblok.log 2>&1
             exit 0

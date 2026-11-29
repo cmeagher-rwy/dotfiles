@@ -25,7 +25,7 @@ The key and the approval to send it, in the env file:
 secrets:
   context7:
     ref: op://<vault>/<item>/credential   # or another source sbx accepts
-    refresh: 1h                           # sbx holds the value for an hour instead of asking the vault on each request
+    refresh: 1h                           # how long sbx holds the value before asking the vault again (default 55m)
 bindings:
   context7:
     apiKey:
