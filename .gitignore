@@ -7,6 +7,7 @@ claude/.claude/*
 !claude/.claude/settings.json
 !claude/.claude/local-plugins/
 !claude/.claude/CLAUDE.md
+!claude/.claude/CLAUDE.sandbox.md
 !claude/.claude/keybindings.json
 !claude/.claude/agents/
 !claude/.claude/commands/

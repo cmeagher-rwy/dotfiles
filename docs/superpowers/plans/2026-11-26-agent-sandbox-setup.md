@@ -184,8 +184,9 @@
 - Create (only if the review needs them): `claude/.claude/settings.sandbox.json`, `claude/.claude/CLAUDE.sandbox.md`, and their entries in `dotfiles.json`
 - Modify (only as the developer decides): `claude/.claude/settings.json`, `claude/.claude/CLAUDE.md`
 
-- [ ] **Step 1: Claude writes a table** (in this plan, under **Config review**) of every top-level setting in `~/.claude/settings.json` and every section of `~/.claude/CLAUDE.md`, each marked fine everywhere, to rework, or host-only, with the spike's evidence and a suggested change. Known rows: `chrome-devtools-mcp` (fixed by the `chrome` kit, from Task 3), `context7` (fixed by the `context7` kit, from Task 3, once the recipe supplies `CONTEXT7_API_KEY`), the `storyblok` plugin's OAuth server (turn off in sandboxes), the host-specific `CLAUDE.md` rules.
-- [ ] **Step 2: The developer decides each row.** Claude makes the agreed changes, runs `pwsh ./sync.ps1 -NoPull` if `dotfiles.json` changed, and checks the new files reach `~/.claude`.
+- [x] **Step 1: Claude writes a table** (in this plan, under **Config review**) of every top-level setting in `~/.claude/settings.json` and every section of `~/.claude/CLAUDE.md`, each marked fine everywhere, to rework, or host-only, with the spike's evidence and a suggested change. Known rows: `chrome-devtools-mcp` (fixed by the `chrome` kit, from Task 3), `context7` (fixed by the `context7` kit, from Task 3, once the recipe supplies `CONTEXT7_API_KEY`), the `storyblok` plugin's OAuth server (turn off in sandboxes), the host-specific `CLAUDE.md` rules.
+- [x] **Step 2: The developer decides each row.** Claude makes the agreed changes, runs `pwsh ./sync.ps1 -NoPull` if `dotfiles.json` changed, and checks the new files reach `~/.claude`.
+  - **Done (2026-11-29):** the developer decided the three rework rows (see **Config review**); every other row needs no change. Claude added `claude/.claude/CLAUDE.sandbox.md` (both decided rules), its `dotfiles.json` entry and a `.gitignore` allowlist line, ran `pwsh ./sync.ps1 -NoPull -NoPrompt` (1 written; it reported the developer's unsynced edits to the live `CLAUDE.md` and left them alone), checked the file reached `~/.claude` unchanged, and added its read-only mount to the example and the developer's defaults file. No `settings.sandbox.json`: nothing needs it yet.
 
 ### Task 6: The trial's unverified details
 
@@ -250,10 +251,46 @@ Checked 2026-11-27 (Task 0), from a WSL shell:
 | Sandbox `cred-check` from a scratch env file with the `storyblok` and `context7` kits, sandbox-scoped secrets with dummy values, and bindings for `storyblok` and `context7` in `sbx`'s `credentials.yaml` (Task 4 Step 1 retest) | Claude | removed 2026-11-28 with `sbx env rm --prune-bindings` |
 | Sandboxes `model-spike` (the `claude` kit's `model` argument and a read-only mount of the host's `settings.json`) and `git-env-spike` (created three times, for the git file-mode entries), from scratch env files (Task 4 Step 2) | Claude | removed 2026-11-28 (`sbx env rm`) |
 | `C:\Users\chrism\.sbxenv.yaml` (the developer's defaults) and `~/projects/brk/sbx/breckon/sbxenv.yaml` (breckon's recipe, and its new folders `sbx/breckon/`), written from the examples (Task 4 Step 4) | Claude | in place; undo by deleting them |
+| `~/.claude/CLAUDE.sandbox.md`, written by `pwsh ./sync.ps1 -NoPull -NoPrompt`; its mount added to `C:\Users\chrism\.sbxenv.yaml` (Task 5 Step 2) | Claude | in place; undo by deleting the file and the mount |
 
 ## Config review
 
-(Task 5.)
+(Task 5 Step 1, 2026-11-29.) Verdicts: **fine** (works the same in a sandbox), **rework** (works, but something should change), **host-only** (shouldn't apply in a sandbox). Evidence is from Task 1 Steps 6 and 7 and Task 2 Step 6 unless noted; "Task 7" means it's confirmed in the pilot.
+
+**`~/.claude/settings.json`**
+
+| Setting | In a sandbox | Verdict | Suggested change |
+|---|---|---|---|
+| `respectGitignore: false` | Applies as on the host | fine | none |
+| `env.CLAUDE_CODE_PLUGIN_DIRS` | Names the local-plugins folder by host path; the recipe mounts it there, read-only, and the 9 local plugins loaded | fine | none |
+| `permissions.defaultMode: auto` | Honoured; bypass mode can't be selected (the kit turns it off) | fine | none |
+| `permissions.deny` | Names host files (`~/.secrets`, SSH keys, `.credentials.json`, …); none exist in the sandbox, where `~` is `/home/agent`. Kept as defence in depth | fine | none |
+| `statusLine` | Replaces `sbx`'s; needs `jq` and `git`, both in the sandbox | fine | none; Task 7 |
+| `hooks.SessionStart` (herdr's own hook; machine-local, not in the repo) | Runs through the hooks mount, and exits at once unless `HERDR_ENV=1`; no hook errors seen | fine | none |
+| `enabledPlugins`: `superpowers`, `dracula` | Installed at creation | fine | none |
+| `enabledPlugins`: `chrome-devtools-mcp` | Fixed by the `chrome` kit (Task 3) | fine | none |
+| `enabledPlugins`: `context7` | Fixed by the `context7` kit: its user-scope server, same URL, replaces the plugin's (Task 3 Step 4b) | fine | none; key checked in Task 7 |
+| `extraKnownMarketplaces` (`storyblok`, `claude-themes`, `cloudflare`) | Added at creation | fine | none |
+| `feedbackDrafts`, `awaySummaryEnabled`, `askUserQuestionTimeout`, `pluginConfigs`, `theme` | Apply as on the host (`theme` needs `dracula`, installed) | fine | none |
+
+**Project settings (`breckon`'s `.claude/settings.json`)**
+
+| Setting | In a sandbox | Verdict | Suggested change |
+|---|---|---|---|
+| `enabledPlugins`: `storyblok@storyblok` | Its MCP server is `https://mcp.storyblok.com/mcp` (the plugin's `.mcp.json`, 0.1.1), the same URL as the `storyblok` kit's `storyblok-token`, so Claude Code's same-endpoint rule should drop the plugin's OAuth server in favour of the user-scope one, as for `context7`. Unverified for a plugin enabled in project settings | fine (expected) | **Decided (developer, 2026-11-29):** no overlay; Task 7 confirms there's one Storyblok server and no OAuth prompt. If not, turn the plugin off in `settings.sandbox.json` |
+
+**`~/.claude/CLAUDE.md`**
+
+| Section | In a sandbox | Verdict | Suggested change |
+|---|---|---|---|
+| Defaults I can override: Git, processes | Apply unchanged | fine | none |
+| Steps I run myself: admin rights and `sudo` | Inside a sandbox, `sudo` changes only the throwaway VM, which recreating it undoes; the rule makes the agent hand such steps to the developer anyway | rework | **Decided (developer, 2026-11-29):** allowed, in `CLAUDE.sandbox.md`; anything reaching the host or a live system stays the developer's |
+| Steps I run myself: cloud accounts, dashboards, destructive steps | Apply unchanged; tokens are read-only and proxied anyway | fine | none |
+| Steps I run myself: a command longer than one line | The scratch folder is inside the sandbox: the developer can run a script there with `!` in the session, but not from the host | rework (minor) | **Decided (developer, 2026-11-29):** in `CLAUDE.sandbox.md`: a step for the host (1Password, `sbx`, a dashboard) is described in words, or its script goes in the workspace for the developer to run on the host, and is deleted afterwards |
+| Databases, Dependencies | Apply unchanged | fine | none |
+| Scope and follow-ups; Decisions and names; Writing code; Verifying; Communicating | Apply unchanged (checking in the real app relies on the `chrome` kit and published ports) | fine | none |
+| Secrets and subagents | Apply unchanged; in a sandbox, credential variables hold stand-ins anyway | fine | none |
+| (missing) where the agent is | Nothing tells the agent it's in a sandbox, beyond `sbx`'s own guidance at the top of `CLAUDE.md` (network policy, approvals) | fine | none needed; `sbx`'s guidance covers it |
 
 ## Unverified details
 

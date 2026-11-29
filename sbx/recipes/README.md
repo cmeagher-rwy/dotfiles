@@ -30,7 +30,7 @@ Copy them, then replace the `<…>` placeholders. Docker's [environment files do
 
 ## Your defaults
 
-- **Mounts:** the `claude-user-config` kit reads your config from read-only mounts (its README lists them). List only paths that exist: `sbx` creates a missing one as an empty folder. Add `settings.sandbox.json` and `CLAUDE.sandbox.md` once you have them.
+- **Mounts:** the `claude-user-config` kit reads your config from read-only mounts (its README lists them). List only paths that exist: `sbx` creates a missing one as an empty folder. The example mounts `CLAUDE.sandbox.md`; add `settings.sandbox.json` once you have one.
 - **Model:** in a sandbox Claude Code doesn't see your subscription and defaults to a smaller model, so the defaults set the `claude` kit's `model` argument (through `docker.io/sbx/claude`, the agent's own kit). A `model` in your own settings wins.
 
 ## Secrets
