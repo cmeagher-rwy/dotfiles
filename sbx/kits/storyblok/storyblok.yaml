@@ -14,15 +14,19 @@ args:
     default: mapi.storyblok.com
     enum: [mapi.storyblok.com, api-us.storyblok.com, api-ca.storyblok.com, api-ap.storyblok.com, app.storyblokchina.cn]
     description: Management API host for the space's region (EU, US, Canada, Australia, China in that order)
+  deliveryHost:
+    default: api.storyblok.com
+    enum: [api.storyblok.com, api-us.storyblok.com, api-ca.storyblok.com, api-ap.storyblok.com, app.storyblokchina.cn]
+    description: Content Delivery API host for the space's region (EU, US, Canada, Australia, China in that order)
 
 capabilities:
   - type: com.docker.sandbox/network-policy@1
     config:
       runtime:
-        allow: ["${{ kit.args.apiHost }}", mcp.storyblok.com]
+        allow: ["${{ kit.args.apiHost }}", "${{ kit.args.deliveryHost }}", mcp.storyblok.com]
 
-  # The proxy sets the header on each request to these hosts. The Management API takes the bare token; the MCP server
-  # takes it as a bearer token. STORYBLOK_TOKEN is the variable the Storyblok CLI reads, so the CLI gets the stand-in too.
+  # The proxy sets the Authorization header on each request to the Management API, which takes the bare token.
+  # STORYBLOK_TOKEN is the variable the Storyblok CLI reads, so the CLI gets the stand-in too.
   - type: com.docker.sandbox/credential@1
     config:
       service: storyblok
@@ -32,6 +36,17 @@ capabilities:
         proxyManaged: true
         inject:
           - {domain: "${{ kit.args.apiHost }}", header: Authorization, format: "%s"}
+
+  # The same token for the MCP server, which takes it as a bearer token. It's a service of its own because sbx applies
+  # the first inject entry's format to every domain of a credential, so one service can't send both formats. It sets
+  # no variable: the MCP server's header is replaced whatever the client sends.
+  - type: com.docker.sandbox/credential@1
+    config:
+      service: storyblok-mcp
+      phase: runtime
+      apiKey:
+        proxyManaged: true
+        inject:
           - {domain: mcp.storyblok.com, header: Authorization, format: "Bearer %s"}
 
   - type: com.docker.sandbox/lifecycle@1

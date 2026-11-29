@@ -1,6 +1,6 @@
-# User defaults for `sbx env`: what every sandbox gets. Copy to ~/.sbxenv.yaml (on Windows, C:\Users\<user>\.sbxenv.yaml,
-# as sbx.exe reads the Windows home) and replace <distro>, <user>, <vault> and <item>. sbx env loads it only when run
-# with no path, from the folder holding a project's recipe. See README.md.
+# User defaults for `sbx env`: what every sandbox gets. Copy to ~/.sbxenv.yaml on the machine that runs sbx and replace
+# <user>, <vault> and <item>. sbx env loads it only when run with no path, from the folder holding a project's recipe.
+# Paths are for sbx on Linux or WSL; see README.md for sbx.exe on Windows.
 schemaVersion: "1"
 agent: claude
 
@@ -10,30 +10,30 @@ kits:
   - source: docker.io/sbx/claude
     args:
       model: opus
-  - source: '\\wsl.localhost\<distro>\home\<user>\.dotfiles\sbx\kits\claude-user-config'
-  - source: '\\wsl.localhost\<distro>\home\<user>\.dotfiles\sbx\kits\herdr-status'
-  - source: '\\wsl.localhost\<distro>\home\<user>\.dotfiles\sbx\kits\context7'
+  - source: '/home/<user>/.dotfiles/sbx/kits/claude-user-config'
+  - source: '/home/<user>/.dotfiles/sbx/kits/herdr-status'
+  - source: '/home/<user>/.dotfiles/sbx/kits/context7'
 
 # The claude-user-config kit's inputs, read-only. List only paths that exist: sbx creates a missing one as an empty
 # folder. Add settings.sandbox.json (also under /opt/host-claude/) once you have one.
 additionalWorkspaces:
-  - path: '\\wsl.localhost\<distro>\home\<user>\.claude\settings.json'
+  - path: '/home/<user>/.claude/settings.json'
     target: /opt/host-claude/settings.json
     readOnly: true
-  - path: '\\wsl.localhost\<distro>\home\<user>\.claude\CLAUDE.md'
+  - path: '/home/<user>/.claude/CLAUDE.md'
     target: /opt/host-claude/CLAUDE.md
     readOnly: true
-  - path: '\\wsl.localhost\<distro>\home\<user>\.claude\CLAUDE.sandbox.md'
+  - path: '/home/<user>/.claude/CLAUDE.sandbox.md'
     target: /opt/host-claude/CLAUDE.sandbox.md
     readOnly: true
-  - path: '\\wsl.localhost\<distro>\home\<user>\.claude\plugins\known_marketplaces.json'
+  - path: '/home/<user>/.claude/plugins/known_marketplaces.json'
     target: /opt/host-claude/plugins/known_marketplaces.json
     readOnly: true
   # At their host paths, so hook commands and plugin folders named by absolute path resolve.
-  - path: '\\wsl.localhost\<distro>\home\<user>\.claude\hooks'
+  - path: '/home/<user>/.claude/hooks'
     target: /home/<user>/.claude/hooks
     readOnly: true
-  - path: '\\wsl.localhost\<distro>\home\<user>\.dotfiles\claude\.claude\local-plugins'
+  - path: '/home/<user>/.dotfiles/claude/.claude/local-plugins'
     target: /home/<user>/.dotfiles/claude/.claude/local-plugins
     readOnly: true
 

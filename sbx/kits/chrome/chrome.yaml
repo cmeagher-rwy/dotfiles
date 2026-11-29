@@ -30,3 +30,14 @@ capabilities:
             exit 0
           user: root
           description: Install Google Chrome from Google's Debian repository
+      startup:
+        # Install hooks of other kits can add CAs after Chrome's install has run (sbx doesn't run them in the recipe's
+        # order), so the CA policy is rebuilt from the system's store at every start. Logged, never fatal.
+        - command: |
+            {
+              echo "== startup $(date -u +%FT%TZ)"
+              bash /usr/local/lib/chrome/trust-system-cas.sh || echo "failed: CA policy exited $?"
+            } >> /tmp/chrome.log 2>&1
+            exit 0
+          user: root
+          description: Have Chrome trust the CAs in the system's store

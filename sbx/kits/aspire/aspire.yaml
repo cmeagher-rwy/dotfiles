@@ -15,6 +15,12 @@ args:
     pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
     description: Aspire CLI release to install, e.g. 13.6.4 (the SDK version in a project's aspire.config.json)
     buildArg: ASPIRE_VERSION
+  dashboardPort:
+    default: ""
+    pattern: '^([0-9]{1,5})?$'
+    description: >-
+      The AppHost's dashboard port (its launch profile's applicationUrl), to forward from the port above it on every
+      address, which a recipe can publish; empty for none
 
 capabilities:
   - type: com.docker.sandbox/network-policy@2
@@ -49,3 +55,23 @@ capabilities:
             exit 0
           user: root
           description: Install ICU, which the Aspire CLI needs
+      startup:
+        # The dashboard listens on loopback only, and sbx publishes a port by forwarding to the sandbox's network
+        # address, so a forwarder listens on every address one port up. Needs Node (the node kit); logged, never fatal,
+        # to a log of its own, as the install hook's log belongs to root.
+        - command: |
+            {
+              echo "== startup $(date -u +%FT%TZ)"
+              port='${{ kit.args.dashboardPort }}'
+              if [ -z "$port" ]; then
+                echo "skipped dashboard forwarder: no dashboardPort"
+              elif ! command -v node > /dev/null; then
+                echo "skipped dashboard forwarder: Node isn't installed"
+              else
+                setsid nohup node /usr/local/lib/aspire-kit/loopback-forward.js "$((port + 1))" "$port" >> /tmp/aspire-dashboard.log 2>&1 < /dev/null &
+              fi
+            } >> /tmp/aspire-dashboard.log 2>&1
+            exit 0
+          user: agent
+          background: true
+          description: Forward the dashboard's port from every address

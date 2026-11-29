@@ -1,0 +1,32 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+displayName: mkcert local CA
+description: >-
+  Adds the host's mkcert root certificate (its public part, mounted read-only by the recipe) to the sandbox's system
+  trust store at creation, so curl, .NET and other tools inside the sandbox trust a dev server's mkcert certificate,
+  and points mkcert's CAROOT at the system's bundle, so `next dev --experimental-https` keeps trusting the sandbox
+  proxy's CA. See README.md.
+sourceUrl: https://github.com/FiloSottile/mkcert
+
+kind: mixin
+
+capabilities:
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      install:
+        # A failure is logged and never fails the sandbox's creation.
+        - command: |
+            {
+              echo "== install $(date -u +%FT%TZ)"
+              src=/home/agent/.local/share/mkcert/rootCA.pem
+              if [ ! -f "$src" ]; then
+                echo "skipped: $src isn't there (the recipe mounts it)"
+              elif cp "$src" /usr/local/share/ca-certificates/mkcert-rootCA.crt && update-ca-certificates; then
+                echo "added $src to the system trust store"
+              else
+                echo "failed: exit $?"
+              fi
+            } >> /tmp/mkcert-ca.log 2>&1
+            exit 0
+          user: root
+          description: Add the host's mkcert root certificate to the system trust store

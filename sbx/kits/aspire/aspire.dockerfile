@@ -16,11 +16,15 @@ RUN set -eu; \
   ln -s /usr/local/lib/aspire/aspire /out/bin/aspire; \
   chown -R 0:0 /out; \
   chmod -R a+rX /out
-COPY --chmod=0755 install-icu.sh /out/lib/aspire-kit/
+COPY --chmod=0755 install-icu.sh loopback-forward.js /out/lib/aspire-kit/
 
-# The overlay holds only the CLI and the ICU install script.
+# The overlay holds only the CLI, the ICU install script and the dashboard forwarder.
 FROM scratch
 COPY --from=fetch /out/ /usr/local/
 # Aspire's documented opt-out. Its telemetry also probes the cloud instance-metadata address, which a sandbox must
 # never reach.
 ENV ASPIRE_CLI_TELEMETRY_OPTOUT=true
+# The sandbox sets lowercase https_proxy but only uppercase NO_PROXY, and @grpc/grpc-js reads only lowercase names,
+# so an app's OTLP gRPC export to the dashboard on localhost would go through the proxy and fail. grpc-js checks
+# no_grpc_proxy before no_proxy, and nothing else reads it.
+ENV no_grpc_proxy=localhost,127.0.0.1,::1

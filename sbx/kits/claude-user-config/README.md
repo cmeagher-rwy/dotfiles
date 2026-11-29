@@ -28,7 +28,7 @@ Read-only mounts. Every one is optional; a missing file is skipped and logged.
 | `~/.claude/hooks/` | the same absolute path as on the host | so hook commands that name an absolute path resolve |
 | any folder your settings name by absolute path, e.g. `CLAUDE_CODE_PLUGIN_DIRS`'s | the same absolute path as on the host | so local plugins load unchanged |
 
-In an `sbxenv.yaml`, each is an `additionalWorkspaces` entry with `readOnly: true`. On Windows, `sbx.exe` takes WSL paths as `\\wsl.localhost\<distro>\…`.
+In an `sbxenv.yaml`, each is an `additionalWorkspaces` entry with `readOnly: true`. Use paths on the host that runs `sbx`: Linux paths for `sbx` in WSL or Linux, Windows paths for `sbx.exe`.
 
 Skills in `~/.claude/skills` aren't copied: inside a sandbox that folder is `sbx`'s shared skills store, linked in read-only. Add your own skills to the store on the host with `sbx skills import`.
 

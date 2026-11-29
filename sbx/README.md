@@ -9,10 +9,10 @@ Kits and `sbx env` are experimental in `sbx`, so their syntax may change. These 
 
 ## Per-machine set-up
 
-1. Install `sbx` and sign in, and bind your Anthropic login once: `sbx secret set anthropic`.
+1. Install `sbx` and sign in (`sbx login`). For Claude Code, either sign in to your Claude subscription with `/login` inside Claude Code in your first sandbox (the sign-in runs on the host, and the sandbox gets only a stand-in), or store an Anthropic API key with `sbx secret set anthropic`. That command stores whatever you paste as an API key, so don't use it for a subscription ([Docker's Claude Code page](https://docs.docker.com/ai/sandboxes/agents/claude-code/)). In WSL, `sbx` runs on Linux: Docker supports it on Ubuntu 24.04 or later, and it needs your user in the `kvm` group. Then choose a network policy: `sbx policy init balanced`.
 2. Check local kits are allowed: `sbx settings get kit.allowLocalKits` should print `true`.
-3. For secrets from 1Password, install the 1Password CLI and turn on its app integration, so `sbx` can resolve `op://` references.
-4. On Windows with WSL: `sbx.exe` runs on Windows and is called from WSL. Start it from inside a WSL folder with `.` as the path, which `sbx` resolves to `\\wsl.localhost\<distro>\…` (in bash, a typed `"\\wsl.localhost…"` loses a backslash).
+3. For secrets from 1Password, install the 1Password CLI and turn on its app integration, so `sbx` can resolve `op://` references. In WSL, link the Windows `op.exe` as `op` (see `recipes/README.md`).
+4. On Windows with WSL, prefer `sbx` installed in WSL for projects in WSL: `sbx.exe` on Windows reaches WSL folders only as `\\wsl.localhost\<distro>\…`, where Node projects don't work (see `recipes/README.md`). Use `sbx.exe` for projects on the Windows disk.
 
 ## Using a recipe
 

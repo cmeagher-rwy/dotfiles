@@ -80,7 +80,8 @@ Describe 'Get-ManagedFiles' {
 
   It 'real manifest covers every stow package file' {
     $repo = Resolve-Path "$PSScriptRoot/.."
-    $expected = git -C $repo ls-files bash git starship superfile herdr opencode claude |
+    # sbx/ is mostly kits and recipes used in place; only the user defaults file is a dotfile.
+    $expected = git -C $repo ls-files bash git starship superfile herdr opencode claude sbx/.sbxenv.yaml |
       Where-Object { (Test-Path -LiteralPath (Join-Path $repo $_)) -and (Split-Path $_ -Leaf) -ne 'README.md' -and $_ -notlike 'claude/.claude/local-plugins/*' } |
       Sort-Object
     @(Get-ManagedFiles $repo).Source | Sort-Object | Should -Be $expected

@@ -9,7 +9,7 @@ Copy them, then replace the `<…>` placeholders. Docker's [environment files do
 
 ## Where the files live
 
-- **Your defaults** go in `~/.sbxenv.yaml`. On Windows that's `C:\Users\<user>\.sbxenv.yaml`, as `sbx.exe` reads the Windows home, even when you call it from WSL. Dotfiles sync doesn't manage it, so copy it there yourself.
+- **Your defaults** go in `~/.sbxenv.yaml` in the home of the machine that runs `sbx`: your Linux or WSL home for `sbx` installed there, `C:\Users\<user>\.sbxenv.yaml` for `sbx.exe` on Windows.
 - **A project's recipe** goes in a folder of its own, **outside the project folder and every other mount**: an env file can run commands on your host, so the agent mustn't be able to edit it. A sibling folder works:
 
   ```text
@@ -18,9 +18,9 @@ Copy them, then replace the `<…>` placeholders. Docker's [environment files do
     sbx/<project>/sbxenv.yaml the recipe; workspace: ../../repos/<project>
   ```
 
-  Relative paths in a recipe resolve from the recipe's folder. Kit sources and host mounts are absolute `\\wsl.localhost\<distro>\…` paths when `sbx.exe` runs on Windows.
+  Relative paths in a recipe resolve from the recipe's folder. The examples use Linux paths, for `sbx` installed on Linux or in WSL. For `sbx.exe` on Windows, write Windows paths, or `\\wsl.localhost\<distro>\…` for files in WSL; but keep a project's workspace on the same side as `sbx`: over `\\wsl.localhost`, the sandbox can't follow the symlinks in `node_modules/.bin`, and Node tools are very slow.
 
-`sbx env` loads your defaults only when you give it no path, so run it from the recipe's folder: `cd <projects>/sbx/<project> && sbx.exe env run`. Lists such as `kits` and `additionalWorkspaces` from both files are joined, and maps such as `secrets` and `env` are merged, with the recipe winning.
+`sbx env` loads your defaults only when you give it no path, so run it from the recipe's folder: `cd <projects>/sbx/<project> && sbx env run`. Lists such as `kits` and `additionalWorkspaces` from both files are joined, and maps such as `secrets` and `env` are merged, with the recipe winning.
 
 ## Using a recipe
 
@@ -35,7 +35,7 @@ Copy them, then replace the `<…>` placeholders. Docker's [environment files do
 
 ## Secrets
 
-A kit that needs a credential declares it as an `sbx` service: the variable the sandbox sees, and the header the proxy sets on requests to each host. The sandbox sees only the stand-in `proxy-managed`; `sbx` on your host adds the real value to requests to those hosts. The env file supplies the value and approves the hosts:
+A kit that needs a credential declares it as one or more `sbx` services: the variable the sandbox sees, and the header the proxy sets on requests to each host. The sandbox sees only the stand-in `proxy-managed`; `sbx` on your host adds the real value to requests to those hosts. The env file supplies the value and approves the hosts:
 
 ```yaml
 secrets:
@@ -45,24 +45,27 @@ secrets:
 bindings:
   storyblok:
     apiKey:
-      domains: [mapi.storyblok.com, mcp.storyblok.com]
+      domains: [mapi.storyblok.com]
 ```
 
 | Kit | Service | Variable | Hosts to bind |
 |---|---|---|---|
 | `context7` | `context7` | `CONTEXT7_API_KEY` | `mcp.context7.com` |
-| `storyblok` | `storyblok` | `STORYBLOK_TOKEN` | the kit's `apiHost` (default `mapi.storyblok.com`), `mcp.storyblok.com` |
+| `storyblok` | `storyblok` | `STORYBLOK_TOKEN` | the kit's `apiHost` (default `mapi.storyblok.com`) |
+| `storyblok` | `storyblok-mcp` (the same token) | none | `mcp.storyblok.com` |
 
 - **`refresh`:** how long `sbx` holds a resolved value before asking 1Password again. A service secret's default is 55 minutes; the examples set `1h` explicitly. `on-demand` asks on every request, which takes several seconds each time.
 - **`op://` names** can hold only letters, digits, `-`, `_`, `.` and spaces (quote a reference with spaces). For any other character, such as brackets, rename the item or use its ID ([1Password's syntax](https://www.1password.dev/cli/secret-reference-syntax)). `sbx env plan` doesn't resolve references, so a bad one shows only when the sandbox is created.
 - **1Password** asks once to allow `sbx` (and `wslhost`, when `sbx.exe` runs from WSL), and again after a while.
+- **Where `sbx` keeps secrets in WSL:** in its file store under `~/.config/com.docker.sandboxes` when no keyring runs, but in GNOME Keyring as soon as one is running, and nothing unlocks a keyring at login in WSL, so `sbx` then prompts for its password. To keep the file store, stop the keyring's secrets service from starting on demand: per-user D-Bus files in `~/.local/share/dbus-1/services` for `org.freedesktop.secrets` and `org.gnome.keyring` with `Exec=/bin/false`, and `systemctl --user mask gnome-keyring-daemon.socket gnome-keyring-daemon.service`.
+- **1Password from WSL:** `sbx` resolves `op://` by running `op`, and in WSL only the Windows `op.exe` can reach the 1Password app. Link it into an absolute `PATH` folder: `ln -s "$(command -v op.exe)" ~/.local/bin/op`.
 - **Scope:** a secret belongs to its sandbox and is removed with it. A binding is saved in `sbx`'s global `credentials.yaml` and stays after `sbx env rm` unless you pass `--prune-bindings`, which removes the whole binding for each service the file names, including for other sandboxes.
 - Without a binding, `sbx` still creates the sandbox but sends nothing, and says so.
 - Use a token with the least access the work needs, e.g. read-only and limited to one space, and give it an expiry.
 
-## Git on a WSL folder
+## Git on a folder from another OS
 
-On a WSL folder the sandbox sees every file as executable, so its git reports every file as a mode change. The project recipe turns mode checks off inside the sandbox only, through git's environment config, which outranks the repo's own:
+A recipe for `sbx` in WSL or Linux needs nothing here: the sandbox sees the project's real file modes. When the Windows `sbx` mounts a WSL folder, the sandbox sees every file as executable, so its git reports every file as a mode change. The recipe then turns mode checks off inside the sandbox only, through git's environment config, which outranks the repo's own:
 
 ```yaml
 env:

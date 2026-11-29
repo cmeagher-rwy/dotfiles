@@ -4,7 +4,11 @@ A `sbx` mixin kit that lets a sandboxed Claude Code use Storyblok with a persona
 
 ## What it does
 
-- **The token:** the kit declares the `sbx` credential service `storyblok`. Inside the sandbox, `STORYBLOK_TOKEN` holds only the stand-in `proxy-managed`, and the proxy sets the `Authorization` header on each request to the two hosts: the bare token for the Management API (which doesn't accept `Bearer`), `Bearer <token>` for the MCP server. It replaces whatever header the client sent.
+- **The token:** the kit declares two `sbx` credential services for the same token, as the proxy sets each host's `Authorization` header in a different format and replaces whatever header the client sent:
+  - `storyblok`: the bare token on requests to the Management API (`apiHost`), which refuses `Bearer`. Inside the sandbox, `STORYBLOK_TOKEN` holds only the stand-in `proxy-managed`.
+  - `storyblok-mcp`: `Bearer <token>` on requests to the MCP server, which needs it. It sets no variable.
+
+  One service with two `inject` entries would be simpler, but `sbx` (0.54.1) applies the first entry's format to every host, so the MCP server would get the bare token and refuse it.
 - **The MCP server:** at creation, an install hook (as `agent`) runs:
 
 ```sh
@@ -22,26 +26,33 @@ The kit doesn't install it; a project usually has it as a dev dependency (`story
 
 ## What the recipe supplies
 
-The token and the approval to send it, in the env file:
+The token, once for each service, and the approval to send it, in the env file:
 
 ```yaml
 secrets:
   storyblok:
     ref: op://<vault>/<item>/credential   # or another source sbx accepts
     refresh: 1h                           # how long sbx holds the value before asking the vault again (default 55m)
+  storyblok-mcp:
+    ref: op://<vault>/<item>/credential   # the same token
+    refresh: 1h
 bindings:
   storyblok:
     apiKey:
-      domains: [mapi.storyblok.com, mcp.storyblok.com]   # apiHost, and the MCP server
+      domains: [mapi.storyblok.com]       # apiHost
+  storyblok-mcp:
+    apiKey:
+      domains: [mcp.storyblok.com]
 ```
 
-The secret is scoped to the sandbox and removed with it. The binding is saved in `sbx`'s global `credentials.yaml` and stays after `sbx env rm` unless you pass `--prune-bindings`. Without a binding, `sbx` creates the sandbox but sends nothing, and says so.
+Each secret is scoped to the sandbox and removed with it. The bindings are saved in `sbx`'s global `credentials.yaml` and stays after `sbx env rm` unless you pass `--prune-bindings`. Without a binding, `sbx` creates the sandbox but sends nothing, and says so.
 
 ## Arguments
 
 | Name | Values | Default | Meaning |
 |---|---|---|---|
 | `apiHost` | `mapi.storyblok.com` (EU), `api-us.storyblok.com` (US), `api-ca.storyblok.com` (Canada), `api-ap.storyblok.com` (Australia), `app.storyblokchina.cn` (China) | `mapi.storyblok.com` | The Management API host for the space's region |
+| `deliveryHost` | `api.storyblok.com` (EU), `api-us.storyblok.com` (US), `api-ca.storyblok.com` (Canada), `api-ap.storyblok.com` (Australia), `app.storyblokchina.cn` (China) | `api.storyblok.com` | The Content Delivery API host for the space's region. Outside the EU it's the same host as `apiHost` |
 
 ## Hosts it allows
 
@@ -50,6 +61,7 @@ All in the runtime phase.
 | Host | Why |
 |---|---|
 | `apiHost` | Storyblok's Management API, for tools and scripts that call it directly |
+| `deliveryHost` | Storyblok's Content Delivery API, which a site's build and dev server read content from, with the project's own delivery token. The proxy adds nothing to these requests in the EU; elsewhere the host is `apiHost`'s, so it also gets the personal access token's `Authorization` header |
 | `mcp.storyblok.com` | Storyblok's MCP server |
 
 ## Log

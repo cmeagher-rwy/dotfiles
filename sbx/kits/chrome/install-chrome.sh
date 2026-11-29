@@ -2,7 +2,8 @@
 set -euo pipefail
 
 # Installs Google Chrome stable from Google's Debian repository, with the packages it depends on, and has it trust the
-# CAs added to the system's store under /usr/local/share/ca-certificates (such as a sandbox proxy's).
+# CAs added to the system's store under /usr/local/share/ca-certificates (such as a sandbox proxy's), with
+# trust-system-cas.sh beside it.
 # Usage (as root): install-chrome.sh
 # Google builds Chrome for Linux on amd64 only; on another architecture it prints a line and exits 0.
 
@@ -31,15 +32,4 @@ echo '{"ComponentUpdatesEnabled": false}' > "$policies/component-updates.json"
 chmod 644 "$policies/component-updates.json"
 echo "turned off Chrome's component updates"
 
-# Chrome on Linux doesn't read the system's CA store, so a CA added there is passed to it with the CACertificates
-# managed policy, which applies to every profile, including the temporary ones test runners create.
-policy=$policies/local-ca-certificates.json
-shopt -s nullglob
-cas=(/usr/local/share/ca-certificates/*.crt)
-if [[ ${#cas[@]} -eq 0 ]]; then
-  echo "skipped Chrome CA policy: no CAs in /usr/local/share/ca-certificates"
-  exit 0
-fi
-for ca in "${cas[@]}"; do openssl x509 -in "$ca" -outform DER | base64 -w0 | jq -R .; done | jq -s '{CACertificates: .}' > "$policy"
-chmod 644 "$policy"
-echo "Chrome trusts: $(basename -a "${cas[@]}" | paste -sd ' ')"
+bash "$(dirname "$0")/trust-system-cas.sh"

@@ -1,45 +1,60 @@
 # A project recipe for a Next.js site on Storyblok, with Playwright tests and a TypeScript Aspire AppHost. Keep it
 # outside the project folder and every other mount (e.g. in <projects>/sbx/<project>/), and run `sbx env run` from its
-# folder, so your user defaults (~/.sbxenv.yaml) apply too. Replace <project>, <distro>, <user>, <vault> and <item>,
-# and the versions with the project's. See README.md.
+# folder, so your user defaults (~/.sbxenv.yaml) apply too. Replace <project>, <user>, <vault> and <item>, and the
+# versions with the project's. Paths are for sbx on Linux or WSL; see README.md for sbx.exe on Windows.
 schemaVersion: "1"
 name: <project>-ro
 agent: claude
 workspace: ../../repos/<project>
 
 kits:
-  - source: '\\wsl.localhost\<distro>\home\<user>\.dotfiles\sbx\kits\node'
+  - source: '/home/<user>/.dotfiles/sbx/kits/node'
     args:
       version: "22.23.4"
-  - source: '\\wsl.localhost\<distro>\home\<user>\.dotfiles\sbx\kits\chrome'
-  - source: '\\wsl.localhost\<distro>\home\<user>\.dotfiles\sbx\kits\aspire'
+  - source: '/home/<user>/.dotfiles/sbx/kits/mkcert-ca'
+  - source: '/home/<user>/.dotfiles/sbx/kits/chrome'
+  - source: '/home/<user>/.dotfiles/sbx/kits/aspire'
     args:
       version: "13.6.4"
-  - source: '\\wsl.localhost\<distro>\home\<user>\.dotfiles\sbx\kits\storyblok'
+      # The https port in aspire.config.json's applicationUrl; the kit forwards it from the port above.
+      dashboardPort: "17121"
+  - source: '/home/<user>/.dotfiles/sbx/kits/storyblok'
 
 # A read-only personal access token for the project's space, resolved on the host; the sandbox sees only a stand-in.
 secrets:
   storyblok:
     ref: op://<vault>/<item>/credential
     refresh: 1h
+  # The same token again, for the MCP server: the kit declares it as a second service.
+  storyblok-mcp:
+    ref: op://<vault>/<item>/credential
+    refresh: 1h
 bindings:
   storyblok:
     apiKey:
-      domains: [mapi.storyblok.com, mcp.storyblok.com]
+      domains: [mapi.storyblok.com]
+  storyblok-mcp:
+    apiKey:
+      domains: [mcp.storyblok.com]
 
-# On a WSL folder the sandbox sees every file as executable, so its git would report every file as a mode change. This
-# turns mode checks off inside the sandbox only, through git's environment config, which outranks the repo's own. sbx
-# adds its own entry to these, renumbering, so they start at 0.
 env:
-  GIT_CONFIG_COUNT: "1"
-  GIT_CONFIG_KEY_0: core.fileMode
-  GIT_CONFIG_VALUE_0: "false"
   # The Storyblok CLI logs in from these and the storyblok kit's STORYBLOK_TOKEN when all three are set. The region
   # matches the kit's apiHost (eu, us, ca, ap or cn); the CLI only stores the login, so any value works.
   STORYBLOK_REGION: eu
   STORYBLOK_LOGIN: sandbox
 
-# The dev server, so a browser on the host can reach it.
+# The local certificate authority's public certificate (never its key), read-only, for projects that run
+# `next dev --experimental-https`: the dev server's certificate is signed by the host's mkcert authority. Next.js points
+# Node at it under the sandbox user's home, and the mkcert-ca kit adds it to the system trust store, so tools and
+# health checks inside the sandbox trust it.
+additionalWorkspaces:
+  - path: '/home/<user>/.local/share/mkcert/rootCA.pem'
+    target: /home/agent/.local/share/mkcert/rootCA.pem
+    readOnly: true
+
+# The dev server, and Aspire's dashboard through the aspire kit's forwarder, so a browser on the host can reach them.
 ports:
   - sandbox: 3000
     host: 3000
+  - sandbox: 17122
+    host: 17121

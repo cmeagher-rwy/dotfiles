@@ -17,3 +17,6 @@ RUN set -eu; \
 # The overlay holds only Node.js, under /usr/local as the tarball lays it out.
 FROM scratch
 COPY --from=fetch /out/ /usr/local/
+# Next.js sends usage telemetry to telemetry.nextjs.org, which the sandbox's policy holds for approval on every build;
+# this is its documented opt-out.
+ENV NEXT_TELEMETRY_DISABLED=1

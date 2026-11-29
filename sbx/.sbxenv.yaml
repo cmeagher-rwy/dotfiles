@@ -1,0 +1,47 @@
+# User defaults for `sbx env` in WSL: what every sandbox gets. Sync places it at ~/.sbxenv.yaml; sbx env loads it
+# only when run with no path, from the folder holding a project's recipe. See recipes/README.md.
+schemaVersion: "1"
+agent: claude
+
+kits:
+  # The built-in agent's own kit, for its arguments: in a sandbox Claude Code doesn't see the subscription and
+  # defaults to a smaller model.
+  - source: docker.io/sbx/claude
+    args:
+      model: opus
+  - source: '@DOTFILES@/sbx/kits/claude-user-config'
+  - source: '@DOTFILES@/sbx/kits/herdr-status'
+  - source: '@DOTFILES@/sbx/kits/context7'
+
+# The claude-user-config kit's inputs, read-only. List only paths that exist: sbx creates a missing one as an empty
+# folder. Add settings.sandbox.json (also under /opt/host-claude/) once you have one.
+additionalWorkspaces:
+  - path: '@HOME@/.claude/settings.json'
+    target: /opt/host-claude/settings.json
+    readOnly: true
+  - path: '@HOME@/.claude/CLAUDE.md'
+    target: /opt/host-claude/CLAUDE.md
+    readOnly: true
+  - path: '@HOME@/.claude/CLAUDE.sandbox.md'
+    target: /opt/host-claude/CLAUDE.sandbox.md
+    readOnly: true
+  - path: '@HOME@/.claude/plugins/known_marketplaces.json'
+    target: /opt/host-claude/plugins/known_marketplaces.json
+    readOnly: true
+  # At their host paths, so hook commands and plugin folders named by absolute path resolve.
+  - path: '@HOME@/.claude/hooks'
+    target: '@HOME@/.claude/hooks'
+    readOnly: true
+  - path: '@DOTFILES@/claude/.claude/local-plugins'
+    target: '@DOTFILES@/claude/.claude/local-plugins'
+    readOnly: true
+
+# The context7 kit's API key, resolved on the host; the sandbox sees only a stand-in.
+secrets:
+  context7:
+    ref: "op://Employee/context7 api/credential"
+    refresh: 1h
+bindings:
+  context7:
+    apiKey:
+      domains: [mcp.context7.com]
