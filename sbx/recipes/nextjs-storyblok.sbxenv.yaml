@@ -44,9 +44,9 @@ env:
   STORYBLOK_LOGIN: sandbox
 
 # The local certificate authority's public certificate (never its key), read-only, for projects that run
-# `next dev --experimental-https`: the dev server's certificate is signed by the host's mkcert authority. Next.js points
-# Node at it under the sandbox user's home, and the mkcert-ca kit adds it to the system trust store, so tools and
-# health checks inside the sandbox trust it.
+# `next dev --experimental-https`: the dev server's certificate is signed by the host's mkcert authority. The mkcert-ca
+# kit adds it to the sandbox's trust store, which tools, health checks and the dev server (through mkcert's CAROOT)
+# use.
 additionalWorkspaces:
   - path: '/home/<user>/.local/share/mkcert/rootCA.pem'
     target: /home/agent/.local/share/mkcert/rootCA.pem

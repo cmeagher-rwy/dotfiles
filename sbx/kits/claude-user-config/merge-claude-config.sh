@@ -19,14 +19,19 @@ read_json() {
   if [[ -f "$1" ]]; then cat "$1"; else echo '{}'; fi
 }
 
+# A hook from a Windows host's settings that can't run in the sandbox's Linux: its command starts with powershell or
+# cmd, or names a Windows drive path (C:\ or C:/). pwsh is left alone, as PowerShell also runs on Linux.
+windows_only_hook='def windows_only: (.command // "") | test("^\\s*(powershell|cmd)(\\.exe)?(\\s|$)"; "i") or test("(^|[\\s\"'"'"'=])[A-Za-z]:[\\\\/]");'
+
 # settings.json: sbx's, then the user's, then the sandbox overlay. Hook lists are concatenated per event, keeping
-# the first of any hook whose matcher and command repeat, so sbx's own hooks stay and a re-run adds nothing.
+# the first of any hook whose matcher and command repeat, so sbx's own hooks stay and a re-run adds nothing. The
+# user's and the overlay's hooks that only run on Windows are left out.
 merge_settings() {
   jq -n \
     --argjson sbx "$(read_json "$dst/settings.json")" \
     --argjson user "$(read_json "$src/settings.json")" \
     --argjson overlay "$(read_json "$src/settings.sandbox.json")" \
-    --arg allow_bypass "$allow_bypass" '
+    --arg allow_bypass "$allow_bypass" "$windows_only_hook"'
     # A null in the user'"'"'s files means "not set", so it must not replace sbx'"'"'s value.
     def drop_nulls: if type == "object" then with_entries(select(.value != null) | .value |= drop_nulls) else . end;
     def without_repeats:
@@ -38,10 +43,11 @@ merge_settings() {
           else .groups += [$group + {hooks: $new}] | .seen += [$new[] | [$m, .command]]
           end)
       | .groups;
-    ($user | drop_nulls) as $u
-    | ($overlay | drop_nulls) as $o
+    def without_windows_hooks: if .hooks then .hooks |= map_values(map(if .hooks then .hooks |= map(select(windows_only | not)) else . end)) else . end;
+    ($user | drop_nulls | without_windows_hooks) as $u
+    | ($overlay | drop_nulls | without_windows_hooks) as $o
     | (reduce ([$sbx, $u, $o][] | (.hooks // {}) | to_entries[]) as $e ({}; .[$e.key] += $e.value)
-       | map_values(without_repeats)) as $hooks
+       | map_values(without_repeats) | with_entries(select(.value | length > 0))) as $hooks
     | ($sbx * $u * $o)
     | if ($hooks | length) > 0 then .hooks = $hooks else . end
     | if $allow_bypass == "true" then . else .permissions.disableBypassPermissionsMode = "disable" end
@@ -52,6 +58,11 @@ merge_settings() {
 
   for name in settings.json settings.sandbox.json; do
     if [[ -f "$src/$name" ]]; then echo "merged $name"; else echo "skipped $name: not found"; fi
+  done
+  for name in settings.json settings.sandbox.json; do
+    read_json "$src/$name" | jq -r "$windows_only_hook"'
+      (.hooks // {}) | to_entries[] | .key as $event | (.value // [])[] | (.hooks // [])[]
+      | select(windows_only) | "left out \($event) hook (runs only on Windows): \(.command)"'
   done
   if [[ "$allow_bypass" == true ]]; then echo "left bypass mode as configured"; else echo "disabled bypass mode"; fi
   echo "set Claude Code to clone plugins over HTTPS"

@@ -64,6 +64,27 @@ Describe 'claude-user-config merge' -Skip:$NoBashOrJq {
     Get-HookCommand $settings 'SessionStart' | Should -Contain "bash '/home/user/.claude/hooks/herdr-agent-state.sh' session"
   }
 
+  It 'hooks that only run on Windows are left out, and each is logged' {
+    $case = New-MergeCase
+    $settings = Get-Content -Raw (Join-Path $case.Src 'settings.json') | ConvertFrom-Json -AsHashtable
+    $settings.hooks.SessionStart += @(
+      @{ hooks = @(
+        @{ type = 'command'; command = 'powershell -NoProfile -File "C:\Users\user\.claude\hooks\state.ps1" session' },
+        @{ type = 'command'; command = 'CMD.EXE /c echo hi' },
+        @{ type = 'command'; command = 'node D:/tools/hook.js' },
+        @{ type = 'command'; command = 'pwsh -File /home/user/.claude/hooks/state.ps1' }
+      ) }
+    )
+    $settings | ConvertTo-Json -Depth 20 | Set-Content (Join-Path $case.Src 'settings.json')
+
+    $output = Invoke-Merge $case
+    $commands = Get-HookCommand (Read-Settings $case) 'SessionStart'
+    $commands | Should -Contain "bash '/home/user/.claude/hooks/herdr-agent-state.sh' session"
+    $commands | Should -Contain 'pwsh -File /home/user/.claude/hooks/state.ps1'
+    $commands | Where-Object { $_ -match 'powershell|CMD\.EXE|D:/' } | Should -BeNullOrEmpty
+    @($output | Where-Object { $_ -match '^left out SessionStart hook' }).Count | Should -Be 3
+  }
+
   It 'bypass is disabled by default, and left alone when allowed' {
     $case = New-MergeCase
     Invoke-Merge $case | Out-Null

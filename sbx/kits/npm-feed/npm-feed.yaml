@@ -1,0 +1,41 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+displayName: Private npm feed
+description: >-
+  Read-only access to one private npm feed that takes Basic authentication (e.g. Azure Artifacts): network access to
+  the feed's paths for GET and HEAD only, and the Authorization header set by sbx's proxy, so the sandbox holds only
+  a dummy token. The recipe supplies the header's value as the sbx secret "npm-feed"; see README.md.
+sourceUrl: https://docs.npmjs.com/cli/configuring-npm/npmrc
+
+kind: mixin
+
+args:
+  host:
+    default: pkgs.dev.azure.com
+    pattern: '^[a-z0-9.-]+$'
+    description: The feed's host
+  paths:
+    required: true
+    pattern: '^/[^ ]*$'
+    description: The paths the feed is served under, as a policy pattern, e.g. /my-org/** for an Azure DevOps organisation
+
+capabilities:
+  # GET and HEAD only: installing reads the feed, and nothing in the sandbox can publish to it.
+  - type: com.docker.sandbox/network-policy@2
+    config:
+      runtime:
+        allow:
+          - hosts: ["${{ kit.args.host }}"]
+            methods: [GET, HEAD]
+            paths: ["${{ kit.args.paths }}"]
+
+  # Inject-only: npm builds its own Basic header from the project's .npmrc and a dummy token, and the proxy replaces
+  # it with the real one on every request to the host.
+  - type: com.docker.sandbox/credential@1
+    config:
+      service: npm-feed
+      phase: runtime
+      apiKey:
+        proxyManaged: true
+        inject:
+          - {domain: "${{ kit.args.host }}", header: Authorization, format: "Basic %s"}

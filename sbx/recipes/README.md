@@ -76,6 +76,16 @@ env:
 
 `sbx` adds its own entry to these, putting it first and renumbering, so start at 0. Git on WSL keeps its own setting.
 
+## A clone on the Windows disk
+
+For `sbx.exe` with a clone on the Windows disk, the clone's `node_modules` is Windows npm's (Windows builds of native packages, `.cmd` shims), which the Linux sandbox can't run, and installing Linux ones into it would break the clone for Windows. Give the sandbox its own: an empty folder beside the recipe, mounted over the clone's `node_modules` (inside the sandbox a Windows path appears with its drive as a folder, `D:\…` → `/d/…`), then `npm ci` inside the sandbox. For a private feed, add the `npm-feed` kit (its README has the recipe entries).
+
+```yaml
+additionalWorkspaces:
+  - path: node_modules
+    target: /d/<path to the clone>/node_modules
+```
+
 ## Ports
 
 `ports` publishes a sandbox port on the host's loopback, so a browser on the host can reach the dev server. Creation fails if the host port is taken.
