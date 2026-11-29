@@ -2,9 +2,9 @@
 schemaVersion: "3"
 displayName: Context7
 description: >-
-  Network access to Context7's MCP server, and a user-scope MCP server, context7, that sends the API key in
-  CONTEXT7_API_KEY. It takes the place of the context7 plugin's server, which has no key. The recipe supplies the key
-  as an sbx secret; see README.md.
+  Network access to Context7's MCP server, an API key sent to it by sbx's proxy (the sandbox sees only a stand-in),
+  and a user-scope MCP server, context7, that takes the place of the context7 plugin's server, which has no key. The
+  recipe supplies the key as the sbx secret "context7"; see README.md.
 sourceUrl: https://github.com/upstash/context7
 
 kind: mixin
@@ -15,14 +15,26 @@ capabilities:
       runtime:
         allow: [mcp.context7.com]
 
+  # The proxy sets the header on each request to Context7's MCP server.
+  - type: com.docker.sandbox/credential@1
+    config:
+      service: context7
+      phase: runtime
+      apiKey:
+        name: CONTEXT7_API_KEY
+        proxyManaged: true
+        inject:
+          - {domain: mcp.context7.com, header: Authorization, format: "Bearer %s"}
+
   - type: com.docker.sandbox/lifecycle@1
     config:
       install:
         # The URL is the context7 plugin's own, so Claude Code counts the plugin's server as a duplicate of this one
-        # and connects only this one, which outranks a plugin's. The header is stored with the variable's name, which
-        # Claude Code expands when it connects, so the key's value (in a sandbox, an sbx placeholder) is never written
-        # to ~/.claude.json. Removing the server first keeps a second run from failing on the existing name. A failure
-        # is logged and never fails the sandbox's creation.
+        # and connects only this one, which outranks a plugin's. The proxy replaces the header with the real key;
+        # setting one anyway stops Claude Code falling back to an OAuth sign-in, and outside sbx the variable's value is
+        # sent. The header is stored with the variable's name, which Claude Code expands when it connects, so no value
+        # is written to ~/.claude.json. Removing the server first keeps a second run from failing on the existing name.
+        # A failure is logged and never fails the sandbox's creation.
         - command: |
             {
               echo "== install $(date -u +%FT%TZ)"

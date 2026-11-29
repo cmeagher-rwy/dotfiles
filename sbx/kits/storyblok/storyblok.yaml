@@ -2,9 +2,9 @@
 schemaVersion: "3"
 displayName: Storyblok
 description: >-
-  Network access to a Storyblok region's Management API and to Storyblok's MCP server, and a user-scope MCP server,
-  storyblok-token, that sends the personal access token in STORYBLOK_PERSONAL_ACCESS_TOKEN. The recipe supplies the
-  token as an sbx secret; see README.md.
+  Network access to a Storyblok region's Management API and to Storyblok's MCP server, a personal access token sent to
+  both by sbx's proxy (the sandbox sees only a stand-in), and a user-scope MCP server, storyblok-token. The recipe
+  supplies the token as the sbx secret "storyblok"; see README.md.
 sourceUrl: https://www.storyblok.com/docs/tooling/mcp-server/setup
 
 kind: mixin
@@ -21,12 +21,27 @@ capabilities:
       runtime:
         allow: ["${{ kit.args.apiHost }}", mcp.storyblok.com]
 
+  # The proxy sets the header on each request to these hosts. The Management API takes the bare token; the MCP server
+  # takes it as a bearer token.
+  - type: com.docker.sandbox/credential@1
+    config:
+      service: storyblok
+      phase: runtime
+      apiKey:
+        name: STORYBLOK_PERSONAL_ACCESS_TOKEN
+        proxyManaged: true
+        inject:
+          - {domain: "${{ kit.args.apiHost }}", header: Authorization, format: "%s"}
+          - {domain: mcp.storyblok.com, header: Authorization, format: "Bearer %s"}
+
   - type: com.docker.sandbox/lifecycle@1
     config:
       install:
-        # The header is stored with the variable's name, which Claude Code expands when it connects, so the token's
-        # value (in a sandbox, an sbx placeholder) is never written to ~/.claude.json. Removing the server first keeps
-        # a second run from failing on the existing name. A failure is logged and never fails the sandbox's creation.
+        # The proxy replaces the header with the real token. Setting one anyway stops Claude Code falling back to an
+        # OAuth sign-in, and outside sbx the variable's value is sent. The header is stored with the variable's name,
+        # which Claude Code expands when it connects, so no value is written to ~/.claude.json. Removing the server
+        # first keeps a second run from failing on the existing name. A failure is logged and never fails the
+        # sandbox's creation.
         - command: |
             {
               echo "== install $(date -u +%FT%TZ)"

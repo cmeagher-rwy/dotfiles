@@ -1,23 +1,37 @@
 # storyblok
 
-A `sbx` mixin kit that lets a sandboxed Claude Code use Storyblok with a personal access token: it allows the Management API host for the space's region and Storyblok's MCP server, and registers an MCP server, `storyblok-token`, that sends the token.
+A `sbx` mixin kit that lets a sandboxed Claude Code use Storyblok with a personal access token that never enters the sandbox: it allows the Management API host for the space's region and Storyblok's MCP server, has `sbx`'s proxy add the token to requests to both, and registers an MCP server, `storyblok-token`.
 
 ## What it does
 
-At creation, an install hook (as `agent`) runs:
+- **The token:** the kit declares the `sbx` credential service `storyblok`. Inside the sandbox, `STORYBLOK_PERSONAL_ACCESS_TOKEN` holds only the stand-in `proxy-managed`, and the proxy sets the `Authorization` header on each request to the two hosts: the bare token for the Management API (which doesn't accept `Bearer`), `Bearer <token>` for the MCP server. It replaces whatever header the client sent.
+- **The MCP server:** at creation, an install hook (as `agent`) runs:
 
 ```sh
 claude mcp add --scope user --transport http storyblok-token https://mcp.storyblok.com/mcp \
   --header 'Authorization: Bearer ${STORYBLOK_PERSONAL_ACCESS_TOKEN}'
 ```
 
-The header is stored in `~/.claude.json` with the variable's name, and Claude Code fills in the variable's value each time it connects, so the token's value is never written to a file. If the variable isn't set, Claude Code sends the text as written, and `claude mcp list` warns `Missing environment variables: STORYBLOK_PERSONAL_ACCESS_TOKEN`.
+In a sandbox the proxy replaces this header; it's set anyway so Claude Code doesn't fall back to an OAuth sign-in, and so the server also works outside `sbx` with the variable set to a real token. It's stored in `~/.claude.json` with the variable's name, which Claude Code expands each time it connects.
 
-Storyblok's server accepts the MCP handshake without a valid token, so `claude mcp list` shows `storyblok-token` as connected either way; a tool call (such as listing stories) is what shows the token works.
+`claude mcp list` doesn't show whether the token works: Storyblok's server accepts the MCP handshake without a valid token, and with made-up tokens the list has shown both "Connected" and "Needs authentication". A tool call (such as listing stories) is what shows it.
 
 ## What the recipe supplies
 
-The token, as an `sbx` secret exported to the sandbox as `STORYBLOK_PERSONAL_ACCESS_TOKEN` and sent to `mcp.storyblok.com` and the Management API host. The sandbox then holds only `sbx`'s placeholder, which its proxy swaps for the real token on requests to those hosts.
+The token and the approval to send it, in the env file:
+
+```yaml
+secrets:
+  storyblok:
+    ref: op://<vault>/<item>/credential   # or another source sbx accepts
+    refresh: 1h                           # sbx holds the value for an hour instead of asking the vault on each request
+bindings:
+  storyblok:
+    apiKey:
+      domains: [mapi.storyblok.com, mcp.storyblok.com]   # apiHost, and the MCP server
+```
+
+The secret is scoped to the sandbox and removed with it. The binding is saved in `sbx`'s global `credentials.yaml` and stays after `sbx env rm` unless you pass `--prune-bindings`. Without a binding, `sbx` creates the sandbox but sends nothing, and says so.
 
 ## Arguments
 
