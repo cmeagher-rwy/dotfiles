@@ -65,7 +65,7 @@ bindings:
 
 ## Git on a folder from another OS
 
-A recipe for `sbx` in WSL or Linux needs nothing here: the sandbox sees the project's real file modes. When the Windows `sbx` mounts a WSL folder, the sandbox sees every file as executable, so its git reports every file as a mode change. The recipe then turns mode checks off inside the sandbox only, through git's environment config, which outranks the repo's own:
+A recipe for `sbx` in WSL or Linux, or for the Windows `sbx` on a clone on the Windows disk, needs nothing here: the sandbox sees no mode changes. When the Windows `sbx` mounts a WSL folder, the sandbox sees every file as executable, so its git reports every file as a mode change. The recipe then turns mode checks off inside the sandbox only, through git's environment config, which outranks the repo's own:
 
 ```yaml
 env:
@@ -85,6 +85,8 @@ additionalWorkspaces:
   - path: node_modules
     target: /d/<path to the clone>/node_modules
 ```
+
+Expect it to be slow: every file the sandbox reads comes over the mount from the Windows disk. On a Next.js project with about 2,000 packages, `npm ci` took about 20 minutes, `npm run lint` about 4 minutes and the Vitest suite about 5, against 29 s and 13 s in plain WSL.
 
 ## Ports
 
