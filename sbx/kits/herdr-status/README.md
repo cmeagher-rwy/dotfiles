@@ -23,7 +23,7 @@ At creation, it adds these hooks to the sandbox's `~/.claude/settings.json`, kee
 
 Each hook runs `herdr-status.sh`, which writes a record such as `ESC ]7501;state=blocked:app=claude-code:kind=permission BEL` to Claude's terminal. `app=claude-code` is what gives Claude's icon. The states and fields match what Claude Code sends itself outside a sandbox.
 
-Hooks have no `/dev/tty`, and a hook's `terminalSequence` output only allows a few escape codes, not OSC 7501. So the script finds the terminal by walking up from its own process to the nearest parent whose input is a pty (Claude), and writes there. It writes only when the record differs from the last one sent to that pty, so `PostToolUse`, which runs after every tool call, costs almost nothing. It always exits 0, so a failure can't block a prompt.
+Hooks have no `/dev/tty`, and a hook's `terminalSequence` output only allows a few escape codes, not OSC 7501. So the script finds the terminal by walking up from its own process to the nearest parent whose input is a pty (Claude), and writes there. It writes only when the record differs from the last one sent to that pty, so `PostToolUse`, which runs after every tool call, costs almost nothing. `idle`, sent at a session's start, is always written: a session that ended without `SessionEnd` (e.g. killed) leaves `idle` as the last record, and the next session on that pty must still show its status. It always exits 0, so a failure can't block a prompt.
 
 In a terminal that doesn't read OSC 7501, the records are ignored.
 

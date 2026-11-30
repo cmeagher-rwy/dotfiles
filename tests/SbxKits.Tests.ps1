@@ -115,11 +115,45 @@ Describe 'claude-user-config merge' -Skip:$NoBashOrJq {
     $case = New-MergeCase
     Remove-Item (Join-Path $case.Src 'settings.sandbox.json')
     Set-Content -Path (Join-Path $case.Src 'settings.json') -Value '{ "hooks": {}, "statusLine": null, "permissions": { "defaultMode": null } }'
-    Invoke-Merge $case | Out-Null
+    Invoke-Merge $case -AllowBypass 'true' | Out-Null
     $settings = Read-Settings $case
     Get-HookCommand $settings 'Stop' | Should -Be @('/usr/local/bin/sbx-claude-hook claude')
     $settings.statusLine.command | Should -Be '/usr/local/bin/sbx-claude-hook claude-status'
     $settings.permissions.defaultMode | Should -Be 'bypassPermissions'
+  }
+
+  It "with bypass off, a bypassPermissions default is dropped, so Claude Code's own default applies" {
+    # sbx's settings start in bypassPermissions; a user with no defaultMode of their own would otherwise keep it.
+    $case = New-MergeCase
+    Remove-Item (Join-Path $case.Src 'settings.sandbox.json')
+    Set-Content -Path (Join-Path $case.Src 'settings.json') -Value '{}'
+    $output = Invoke-Merge $case
+    (Read-Settings $case).permissions.ContainsKey('defaultMode') | Should -BeFalse
+    $output | Should -Contain 'dropped defaultMode bypassPermissions, as bypass mode is off'
+  }
+
+  It "credentials in the user's settings are left out and logged by name, and the overlay can add them back" {
+    $case = New-MergeCase
+    $settings = Get-Content -Raw (Join-Path $case.Src 'settings.json') | ConvertFrom-Json -AsHashtable
+    $settings.env.GITHUB_TOKEN = 'secret-1'
+    $settings.env.MY_API_KEY = 'secret-2'
+    $settings.env.DB_PASSWORD = 'secret-3'
+    $settings.apiKeyHelper = '/usr/local/bin/get-key'
+    $settings | ConvertTo-Json -Depth 20 | Set-Content (Join-Path $case.Src 'settings.json')
+    $overlay = Get-Content -Raw (Join-Path $case.Src 'settings.sandbox.json') | ConvertFrom-Json -AsHashtable
+    $overlay.env = @{ MY_API_KEY = 'stand-in' }
+    $overlay | ConvertTo-Json -Depth 20 | Set-Content (Join-Path $case.Src 'settings.sandbox.json')
+
+    $output = Invoke-Merge $case
+    $merged = Read-Settings $case
+    $merged.env.ContainsKey('GITHUB_TOKEN') | Should -BeFalse
+    $merged.env.ContainsKey('DB_PASSWORD') | Should -BeFalse
+    $merged.env.MY_API_KEY | Should -Be 'stand-in'
+    $merged.ContainsKey('apiKeyHelper') | Should -BeFalse
+    $merged.env.CLAUDE_CODE_PLUGIN_DIRS | Should -Be '/home/user/dotfiles/claude/.claude/local-plugins'
+    $output | Should -Contain 'left out env.GITHUB_TOKEN (may hold a credential)'
+    $output | Should -Contain 'left out apiKeyHelper (may hold a credential)'
+    ($output -join "`n") | Should -Not -Match 'secret-'
   }
 
   It "CLAUDE.md is sbx's then the user's then the overlay" {
@@ -151,6 +185,8 @@ Describe 'claude-user-config merge' -Skip:$NoBashOrJq {
     $settings.permissions.Remove('disableBypassPermissionsMode')
     $settings.Remove('env')
     $expected = Get-Content -Raw (Join-Path $script:Fixtures 'sbx/settings.json') | ConvertFrom-Json -AsHashtable
+    # sbx's bypassPermissions default goes with bypass mode.
+    $expected.permissions.Remove('defaultMode')
     ($settings | ConvertTo-Json -Depth 20) | Should -Be ($expected | ConvertTo-Json -Depth 20)
     Get-Content -Raw (Join-Path $case.Dst 'CLAUDE.md') | Should -Be (Get-Content -Raw (Join-Path $script:Fixtures 'sbx/CLAUDE.md'))
   }
@@ -294,6 +330,13 @@ Describe 'herdr-status script' -Skip:$NoPty {
     $result.Exits | Should -Be @('0', '0', '0', '0', '0', '0', '0', '0')
   }
 
+  It 'always sends idle, as a new session can start on a pty that last showed it' {
+    $temp = Join-Path $TestDrive ([guid]::NewGuid())
+    New-Item -ItemType Directory -Path $temp | Out-Null
+    $result = Invoke-UnderPty -TempDir $temp -Commands 'idle', 'idle'
+    $result.Records | Should -Be @('state=idle:app=claude-code', 'state=idle:app=claude-code')
+  }
+
   It 'exits 0 when something fails, and logs it' {
     # A file where the state folder should be, and a state it doesn't know.
     $temp = Join-Path $TestDrive ([guid]::NewGuid())
@@ -305,5 +348,71 @@ Describe 'herdr-status script' -Skip:$NoPty {
     $log = Get-Content (Join-Path $temp 'herdr-status.log')
     $log | Where-Object { $_ -match 'sleeping' } | Should -Not -BeNullOrEmpty
     $log | Where-Object { $_ -match 'could not save' } | Should -Not -BeNullOrEmpty
+  }
+}
+
+Describe 'chrome CA policy' -Skip:$NoBashOrJq {
+  BeforeAll {
+    # A fake google-chrome (only its presence is checked) and a fake openssl that fails for a file named bad.crt.
+    function New-PolicyCase {
+      $root = Join-Path $TestDrive ([guid]::NewGuid())
+      $bin = Join-Path $root 'bin'
+      $store = Join-Path $root 'store'
+      New-Item -ItemType Directory -Path $bin, $store | Out-Null
+      Set-Content -Path (Join-Path $bin 'google-chrome') -Value "#!/usr/bin/env bash`nexit 0"
+      Set-Content -Path (Join-Path $bin 'openssl') -Value @'
+#!/usr/bin/env bash
+in=''
+while [[ $# -gt 0 ]]; do [[ "$1" == -in ]] && in=$2; shift; done
+[[ "$in" == */bad.crt ]] && exit 1
+printf 'der:%s' "$(basename "$in")"
+'@
+      & chmod +x (Join-Path $bin 'google-chrome') (Join-Path $bin 'openssl')
+      [pscustomobject]@{ Bin = $bin; Store = $store; Policy = (Join-Path $root 'policies/managed/local-ca-certificates.json') }
+    }
+
+    function Invoke-Policy {
+      param($Case)
+      $script = Join-Path $script:KitsDir 'chrome/trust-system-cas.sh'
+      $output = & env "PATH=$($Case.Bin):$env:PATH" bash $script $Case.Store $Case.Policy 2>&1
+      [pscustomobject]@{ Exit = $LASTEXITCODE; Output = @($output | ForEach-Object { "$_" }) }
+    }
+  }
+
+  It 'lists every CA in the store, and keeps the last good policy when one fails' {
+    $case = New-PolicyCase
+    Set-Content (Join-Path $case.Store 'proxy-ca.crt') 'x'
+    (Invoke-Policy $case).Exit | Should -Be 0
+    $good = Get-Content -Raw $case.Policy
+    (ConvertFrom-Json $good).CACertificates.Count | Should -Be 1
+
+    Set-Content (Join-Path $case.Store 'bad.crt') 'x'
+    (Invoke-Policy $case).Exit | Should -Not -Be 0
+    Get-Content -Raw $case.Policy | Should -Be $good
+    Get-ChildItem (Split-Path $case.Policy) | Should -HaveCount 1
+  }
+}
+
+Describe 'generic kits and recipes' {
+  # Values from this machine and its user, so the test itself names no one.
+  It 'name no user, machine or vault' {
+    $root = Join-Path $PSScriptRoot '../sbx'
+    $files = @(Get-ChildItem -Recurse -File (Join-Path $root 'kits'), (Join-Path $root 'recipes')) + @(Get-Item (Join-Path $root 'README.md'))
+    $personal = @([Environment]::UserName, [Environment]::MachineName) + @("$(git config user.name 2>$null)" -split '\s+') |
+      Where-Object { $_ -and $_.Length -ge 3 -and $_ -notin 'agent', 'user', 'root' }
+    $patterns = @(
+      '/home/(?!agent\b|<user>)[A-Za-z0-9._-]+'
+      '[A-Za-z]:\\Users\\(?!<user>)[A-Za-z0-9._-]+'
+      'op://[^\s"''`<]+'
+    ) + @($personal | ForEach-Object { '\b' + [regex]::Escape($_) + '\b' })
+    $hits = foreach ($file in $files) {
+      $lines = Get-Content $file.FullName
+      for ($i = 0; $i -lt $lines.Count; $i++) {
+        foreach ($pattern in $patterns) {
+          if ($lines[$i] -match $pattern) { "$($file.Name):$($i + 1): $($Matches[0])" }
+        }
+      }
+    }
+    $hits | Should -BeNullOrEmpty
   }
 }

@@ -21,17 +21,23 @@ read_json() {
 
 # A hook from a Windows host's settings that can't run in the sandbox's Linux: its command starts with powershell or
 # cmd, or names a Windows drive path (C:\ or C:/). pwsh is left alone, as PowerShell also runs on Linux.
+# Settings in the user's own file that may hold a credential, which would sit in the sandbox in plain text: env entries
+# whose name suggests one, and the helpers Claude Code runs to fetch one. The overlay can set them for the sandbox.
+credential_settings='def credential_name: test("TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL"; "i");
+  def credential_helpers: ["apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "otelHeadersHelper"];'
+
 windows_only_hook='def windows_only: (.command // "") | test("^\\s*(powershell|cmd)(\\.exe)?(\\s|$)"; "i") or test("(^|[\\s\"'"'"'=])[A-Za-z]:[\\\\/]");'
 
 # settings.json: sbx's, then the user's, then the sandbox overlay. Hook lists are concatenated per event, keeping
 # the first of any hook whose matcher and command repeat, so sbx's own hooks stay and a re-run adds nothing. The
-# user's and the overlay's hooks that only run on Windows are left out.
+# user's and the overlay's hooks that only run on Windows are left out, and so are the user's credential settings. With
+# bypass mode off, a bypassPermissions default (sbx's own) is dropped, so the user's default, or Claude Code's, applies.
 merge_settings() {
   jq -n \
     --argjson sbx "$(read_json "$dst/settings.json")" \
     --argjson user "$(read_json "$src/settings.json")" \
     --argjson overlay "$(read_json "$src/settings.sandbox.json")" \
-    --arg allow_bypass "$allow_bypass" "$windows_only_hook"'
+    --arg allow_bypass "$allow_bypass" "$windows_only_hook$credential_settings"'
     # A null in the user'"'"'s files means "not set", so it must not replace sbx'"'"'s value.
     def drop_nulls: if type == "object" then with_entries(select(.value != null) | .value |= drop_nulls) else . end;
     def without_repeats:
@@ -44,16 +50,23 @@ merge_settings() {
           end)
       | .groups;
     def without_windows_hooks: if .hooks then .hooks |= map_values(map(if .hooks then .hooks |= map(select(windows_only | not)) else . end)) else . end;
-    ($user | drop_nulls | without_windows_hooks) as $u
+    def without_credentials:
+      (if .env then .env |= with_entries(select(.key | credential_name | not)) else . end)
+      | delpaths([credential_helpers[] | [.]]);
+    ($user | drop_nulls | without_windows_hooks | without_credentials) as $u
     | ($overlay | drop_nulls | without_windows_hooks) as $o
     | (reduce ([$sbx, $u, $o][] | (.hooks // {}) | to_entries[]) as $e ({}; .[$e.key] += $e.value)
        | map_values(without_repeats) | with_entries(select(.value | length > 0))) as $hooks
     | ($sbx * $u * $o)
     | if ($hooks | length) > 0 then .hooks = $hooks else . end
     | if $allow_bypass == "true" then . else .permissions.disableBypassPermissionsMode = "disable" end
+    | (.permissions.defaultMode == "bypassPermissions" and $allow_bypass != "true") as $drop_mode
+    | if $drop_mode then del(.permissions.defaultMode) else . end
     # A sandbox has no SSH key for GitHub, so skip Claude Code'"'"'s SSH probe, which waits on a network approval.
     | if .env.CLAUDE_CODE_PLUGIN_PREFER_HTTPS == null then .env.CLAUDE_CODE_PLUGIN_PREFER_HTTPS = "1" else . end
-  ' > "$dst/settings.json.tmp"
+    | {settings: ., notes: (if $drop_mode then ["dropped defaultMode bypassPermissions, as bypass mode is off"] else [] end)}
+  ' > "$dst/settings.json.merge"
+  jq '.settings' "$dst/settings.json.merge" > "$dst/settings.json.tmp"
   mv "$dst/settings.json.tmp" "$dst/settings.json"
 
   for name in settings.json settings.sandbox.json; do
@@ -64,7 +77,12 @@ merge_settings() {
       (.hooks // {}) | to_entries[] | .key as $event | (.value // [])[] | (.hooks // [])[]
       | select(windows_only) | "left out \($event) hook (runs only on Windows): \(.command)"'
   done
+  read_json "$src/settings.json" | jq -r "$credential_settings"'
+    ((.env // {}) | keys_unsorted[] | select(credential_name) | "env.\(.)"), (credential_helpers[] as $h | select(has($h)) | $h)
+    | "left out \(.) (may hold a credential)"'
   if [[ "$allow_bypass" == true ]]; then echo "left bypass mode as configured"; else echo "disabled bypass mode"; fi
+  jq -r '.notes[]' "$dst/settings.json.merge"
+  rm -f "$dst/settings.json.merge"
   echo "set Claude Code to clone plugins over HTTPS"
 }
 

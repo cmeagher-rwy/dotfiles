@@ -5,7 +5,9 @@ set -euo pipefail
 # Usage: herdr-status.sh <idle|working|done|blocked|error|clear> [<kind>]
 # Run as a Claude Code hook. Hooks have no /dev/tty, and a hook's terminalSequence output doesn't allow OSC 7501, so
 # it writes to the pty of its nearest parent process that has one: Claude itself. A record is written only when it
-# differs from the last one sent to that pty. It always exits 0, as a failing hook can block the user's prompt.
+# differs from the last one sent to that pty, except idle, which a new session sends at its start: a session that ended
+# without a SessionEnd hook leaves idle as the last record, and the new one must still reach its terminal. It always
+# exits 0, as a failing hook can block the user's prompt.
 
 trap 'exit 0' EXIT
 
@@ -45,7 +47,7 @@ done
 if [[ -z "$tty" ]]; then note "no terminal found for $state"; exit 0; fi
 
 state_file="$state_dir/${tty//\//_}"
-if [[ -f "$state_file" && "$(< "$state_file")" == "$record" ]]; then exit 0; fi
+if [[ "$state" != idle && -f "$state_file" && "$(< "$state_file")" == "$record" ]]; then exit 0; fi
 
 if ! printf '\033]7501;%s\007' "$record" > "$tty" 2>/dev/null; then note "could not write $state to $tty"; exit 0; fi
 if ! { mkdir -p "$state_dir" && echo "$record" > "$state_file"; } 2>/dev/null; then note "could not save the last status to $state_dir"; fi

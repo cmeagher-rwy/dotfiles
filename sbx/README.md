@@ -7,6 +7,10 @@ Kits and recipes for running coding agents in [Docker Sandboxes](https://docs.do
 
 Kits and `sbx env` are experimental in `sbx`, so their syntax may change. These were written against `sbx` 0.54.1.
 
+`.sbxenv.yaml` here is the one personal file: the repo owner's defaults for the WSL `sbx`, which sync places at `~/.sbxenv.yaml`. Use `recipes/user-defaults.sbxenv.yaml` as the starting point for your own.
+
+**Don't run an agent in a sandbox on this repo.** Sync applies the working tree, uncommitted edits included, so an agent that edited `.sbxenv.yaml` (e.g. a `command:` secret, which runs on the host) would reach the host at the next sync. If you do, check `git diff sbx/` before syncing.
+
 ## Per-machine set-up
 
 1. Install `sbx` and sign in (`sbx login`). For Claude Code, either sign in to your Claude subscription with `/login` inside Claude Code in your first sandbox (the sign-in runs on the host, and the sandbox gets only a stand-in), or store an Anthropic API key with `sbx secret set anthropic`. That command stores whatever you paste as an API key, so don't use it for a subscription ([Docker's Claude Code page](https://docs.docker.com/ai/sandboxes/agents/claude-code/)). In WSL, `sbx` runs on Linux: Docker supports it on Ubuntu 24.04 or later, and it needs your user in the `kvm` group. Then choose a network policy: `sbx policy init balanced`.

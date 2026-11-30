@@ -6,6 +6,7 @@ dotfiles and setup instructions and scripts for:
   * [wsl](./wsl/README.md)
 * [linux](./linux/README.md)
 * [dev proxy](./dev-proxy/README.md): names for dev servers on Windows and WSL, locally and from other devices
+* [sbx](./sbx/README.md): kits and recipes for running coding agents in Docker Sandboxes with your own Claude Code config
 * [tailscale](./tailscale/README.md) (optional, personal): reach this machine, its WSL distro and its dev servers from your phone or other computers
 
 ## How the dotfiles are managed

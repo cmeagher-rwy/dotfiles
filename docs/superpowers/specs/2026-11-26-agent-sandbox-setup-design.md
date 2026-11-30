@@ -1,6 +1,6 @@
 # Agent sandbox set-up: design
 
-**Status:** draft, for the developer's approval (builder check done 2026-11-26). Names marked *provisional* may still change.
+**Status:** built and piloted (2026-11-30); see the plan's **Result**. Works in the WSL `sbx` and the Windows `sbx`, but too slow for daily development on either as it stands. Approved 2026-11-26 (builder check done the same day). Names marked *provisional* may still change.
 
 **Started:** 2026-11-26, as follow-up work from the [credentials trial](../plans/2026-11-25-credentials-trial.md) (its Addenda items: the permission mode and the user's Claude config in the sandbox, the herdr status hook, a kit with tools baked in, and the details it left unverified). The trial's **Result** and **Addenda** (including "Leads for the follow-up work") are background for everything here. The implementation plan will be `docs/superpowers/plans/2026-11-26-agent-sandbox-setup.md` (*provisional*).
 
@@ -77,7 +77,7 @@ The developer chose **A** on 2026-11-26, after a spike that proved its three unk
 
 ### Layout (all *provisional*)
 
-A new top-level `sbx/` folder in the dotfiles, named for the tool like the repo's other tool folders. It isn't in `dotfiles.json`: nothing is synced into `$HOME`. Everything in it is written for any reader, so `sbx/` can later move to its own repo unchanged.
+A new top-level `sbx/` folder in the dotfiles, named for the tool like the repo's other tool folders. Everything in it is written for any reader, so `sbx/` can later move to its own repo unchanged, except `sbx/.sbxenv.yaml`: the developer's own WSL defaults, synced to `~/.sbxenv.yaml` through `dotfiles.json` (decided 2026-11-29 with the WSL `sbx`; supersedes "nothing is synced into `$HOME`"). As sync applies uncommitted edits, the dotfiles repo isn't to be worked on from a sandbox.
 
 ```
 sbx/
@@ -89,9 +89,14 @@ sbx/
     aspire/                         the Aspire CLI
     chrome/                         Google Chrome, for Playwright's `channel: 'chrome'` and chrome-devtools-mcp
     storyblok/                      Storyblok network rules and a header-token MCP server
+    mkcert-ca/                      the host's mkcert root in the sandbox's trust store
+    context7/                       Context7's MCP server with a proxy-injected key
+    npm-feed/                       a private npm feed with a proxy-injected token
   recipes/
     README.md                       how to make a project's recipe
+    user-defaults.sbxenv.yaml       an example user defaults file
     nextjs-storyblok.sbxenv.yaml    an example recipe for a Next.js + Storyblok project
+  .sbxenv.yaml                      the developer's own WSL defaults (synced to ~/.sbxenv.yaml)
 ```
 
 Each kit is a folder with `<kit>.yaml` (a `kind: mixin` descriptor, `# syntax=docker/sandbox-kit:3`), a Dockerfile if it installs anything, and a short README: what it adds, its arguments, the network hosts it allows and what the recipe must supply. Kits are built by `sbx` from the local folder when a sandbox is created.
@@ -128,7 +133,7 @@ Brings a user's Claude Code config into the sandbox at creation.
 - Every input is optional: a missing file is skipped, so a user with no `CLAUDE.md` or no local plugins still works.
 
 **Install hook (as `agent`, after the `claude` kit's):**
-1. Merge `settings.json`: the user's over `sbx`'s, then the sandbox overlay over that, with hook lists concatenated per event; then set `permissions.disableBypassPermissionsMode` to `"disable"` unless the kit's argument says otherwise (*provisional*: an argument such as `allowBypass`, default off). The user's `defaultMode` then applies; a user with no `defaultMode` gets Claude Code's default (prompts on).
+1. Merge `settings.json`: the user's over `sbx`'s, then the sandbox overlay over that, with hook lists concatenated per event; then set `permissions.disableBypassPermissionsMode` to `"disable"` unless the kit's argument says otherwise (*provisional*: an argument such as `allowBypass`, default off). The user's `defaultMode` then applies; a user with no `defaultMode` gets Claude Code's default (prompts on), as the kit also drops `sbx`'s `defaultMode: bypassPermissions` when bypass is off (found in the final review, 2026-11-30). The user's `env` entries that may hold a credential (by name) and the credential helpers (`apiKeyHelper` and the like) are left out and logged; the overlay can set them (final review, 2026-11-30).
 2. Append the user's `CLAUDE.md` after `sbx`'s guidance, under a heading that says it's the user's own instructions, then `CLAUDE.sandbox.md` if present.
 3. Clone GitHub over HTTPS, so plugin clones don't try port 22: set `CLAUDE_CODE_PLUGIN_PREFER_HTTPS=1` in the merged settings' `env` (Claude Code probes `ssh -T git@github.com` itself before an `owner/repo` clone, which git's rewrite doesn't stop; found while building, 2026-11-27), and make git use HTTPS for GitHub (`url."https://github.com/".insteadOf` for `git@github.com:` and `ssh://git@github.com/`) for sources given as SSH URLs.
 4. Add every marketplace named in `extraKnownMarketplaces` or in an enabled plugin's `@<marketplace>` suffix, taking its source from `extraKnownMarketplaces` or `known_marketplaces.json` (a marketplace with neither, such as `anthropic-plugin-directory`, is left to the sandbox's Claude Code, which knew it in the spike); then install every plugin in `enabledPlugins` set to `true`. A failure is logged and doesn't fail the creation.

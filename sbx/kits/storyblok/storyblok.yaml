@@ -4,7 +4,8 @@ displayName: Storyblok
 description: >-
   Network access to a Storyblok region's Management API and to Storyblok's MCP server, a personal access token sent to
   both by sbx's proxy (the sandbox sees only a stand-in), and a user-scope MCP server, storyblok-token. The recipe
-  supplies the token as the sbx secret "storyblok"; see README.md.
+  supplies the token twice, as the sbx secrets "storyblok" (Management API) and "storyblok-mcp" (MCP server), as the
+  two take it in different formats; see README.md.
 sourceUrl: https://www.storyblok.com/docs/tooling/mcp-server/setup
 
 kind: mixin
