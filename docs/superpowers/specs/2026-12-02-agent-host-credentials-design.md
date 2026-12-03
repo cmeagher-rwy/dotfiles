@@ -96,7 +96,7 @@ A WSL distro of its own (name *provisional*: `agents`), Debian 13, installed by 
 - **Subordinate ids** for rootless Docker: each client user gets 65,536, from ranges that start above every real uid and don't overlap. Debian's `useradd` already allocates them this way (`SUB_UID_MIN 100000`, `SUB_UID_COUNT 65536` in `/etc/login.defs`); `agent status` checks `/etc/subuid` and `/etc/subgid`, as a range that included 1000 or another client's uid would let that client become it inside a user namespace.
 - **Tools installed by the set-up script, as root:** `git`, `libatomic1`, `curl`, `jq`, PowerShell 7, the Azure CLI, Docker's rootless packages and `uidmap`, `openssh-server`; and this design's own scripts (broker client, shims, start script) under `/usr/local`, root-owned. Node comes from the developer's fnm folder, bound read-only at the same path (as the spike did), so `.nvmrc` versions match the developer's. Claude Code is installed per client user (Anthropic's installer, into `~/.local`), so each updates on its own.
 - **Interop:** spike (a) showed `.exe` files don't start there, even with `C:` mounted. The `/run/WSL/*_interop` sockets still exist, open to every user, and a client user talking to them directly wasn't tested; as a precaution the start script makes `/run/WSL` mode 700.
-- **Other users' processes are hidden:** the start script remounts `/proc` with `hidepid=invisible`, so one client's agent can't read another's command lines (the `az` shim passes a service principal's secret as an argument). Unverified: the plan's spikes check it doesn't break systemd, logind or rootless Docker.
+- **Other users' processes are hidden:** the start script remounts `/proc` with `hidepid=invisible`, so one client's agent can't read another's command lines (the `az` shim passes a service principal's secret as an argument). Systemd and logind keep working under it (plan, Task 0 spike 5); rootless Docker does once each client user's daemon uses the `cgroupfs` cgroup driver (`~/.config/docker/daemon.json`), which means containers' CPU and memory limits have no effect.
 
 Root in the agent distro reaches everything under `/mnt/wsl`, so it stays the developer's.
 
@@ -171,15 +171,16 @@ A PowerShell 7 service in the developer's Debian (*provisional*: `agent-broker`)
       "<repo>": {
         "env": { ".env.local": ["op://Employee/<item>/<field>", "…"] },
         "az": { "tenant": "op://…", "clientId": "op://…", "secret": "op://…" },
-        "storyblok": { "token": "op://…", "region": "eu" },
+        "storyblok": { "login": "<email>", "token": "op://…", "region": "eu" },
         "mcp": { "<server>": { "type": "http", "url": "https://…", "headers": { "Authorization": "Bearer op://…" } } },
+        "commands": { "wrangler": [".env.cloudflare"] },
         "elevated": { "az": { "…": "…" } }
       }
     }
   }
   ```
 
-  For env files, the list is the set of references the file may hold; the file itself says which variable gets which. In an MCP header, the reference runs from `op://` to the end of the value, and anything before it (e.g. `Bearer `) is kept.
+  For env files, the list is the set of references the file may hold; the file itself says which variable gets which. In an MCP header, the reference runs from `op://` to the end of the value, and anything before it (e.g. `Bearer `) is kept. `commands` (*provisional* name) names CLIs that take their credentials from environment variables, each with the env files (from that project's `env`) to resolve for it; see **Command shims**.
 - **Log:** one line per request: time, client, project, purpose, each reference, allowed or refused, never a value; control characters and newlines in what the caller sent are stripped, so a line can't be faked. In `~/.local/state/agent-broker/log` (*provisional*).
 - **1Password's own prompt** names `wslhost`, not the broker, so it can't tell the developer what asked; the wrapper's grant prompt does that.
 
@@ -205,6 +206,7 @@ On the developer's side, nothing changes but the file: `op run --env-file .env.l
 On every client user's `PATH`, root-owned:
 - **`az`:** a shim ahead of the real `az`. Every time it runs, it asks the broker whether the project's grant is open; if not, it deletes the project's `az` folders and stops with a plain message; if open but not elevated, it deletes the elevated folder, so elevated access ends with the elevation. Then it asks for the project's service principal, and sets `AZURE_CONFIG_DIR` to a folder per project and kind (read-only or elevated, as the broker's answer says), signs in with it (`az login --service-principal … --password`) if that folder isn't signed in, and runs the real `az`. The Azure CLI keeps service principal entries in plain text on Linux, so the read-only secret is on disk from the first `az` call under a grant until the first call after it closes.
 - **`storyblok`:** a shim that sets the Storyblok CLI's token variables from the broker for that one command.
+- **Command shims** *(provisional name)*: for each command in the project's `commands`, a generated shim that runs `agent-secrets run --env-file <file>… -- <command>`, so the agent runs `wrangler …` as usual and gets the project's token. A CLI that can run in CI with a token in its environment (e.g. `wrangler` with `CLOUDFLARE_API_TOKEN`, the AWS CLI with `AWS_ACCESS_KEY_ID` and friends) needs only a list entry and an env file, no code. The shims are written per project by the config step at each `agent claude` (in the client user's home, so the agent can change them; the broker's lists still decide what resolves) and come first on the session's `PATH` after the root-owned shims. `npx <command>` and `npm run` scripts find the project's `node_modules/.bin` first and bypass them, so the generated part of the client user's `CLAUDE.md` names the commands and says to use `agent-secrets run` there. Tools that keep a sign-in on disk, or need elevation to swap credentials, still get a shim of their own, as `az` does.
 - **MCP servers with header credentials:** defined per client user (in its `~/.claude.json`, with `headersHelper` calling the broker's client), not in the project's committed `.mcp.json`, which the developer and teammates also use. The helper runs on each connect, with a 10 s limit, which is why the wrapper gets 1Password unlocked before Claude starts. OAuth-based servers (e.g. Cloudflare's) need no broker: the client user signs in once.
 
 ### Containers: rootless Docker per client user
@@ -258,7 +260,7 @@ Holes the design knows about and leaves open, as the developer judges them unlik
 - **Plain-text secrets still in the tree:** until every repo's env files are converted, the agent can read them, along with `local.settings.json`, `appsettings.Development.json` and any token in a `.git/config` remote URL. `agent status` could warn about env files with values that aren't `op://` references, and remote URLs with credentials. Converting them is the developer's work, per project.
 - **Aspire parameters:** Aspire's user secrets are in the developer's `~/.microsoft/usersecrets`, which the agent can't reach, so an AppHost that reads parameters from them will fail or ask for them in the agent distro. To decide per project: the parameters as `op://` references through `agent-secrets run` (Aspire reads `Parameters__<name>` from the environment; unverified).
 - **Read-only credentials per project:** a service principal with Reader rights per Azure subscription, and a read-only Storyblok token, made by the developer in each service; whether Storyblok has a read-only token the CLI can use is to be checked per space.
-- **The Storyblok CLI's variables:** which ones the current CLI reads (the sbx work used `STORYBLOK_TOKEN`, `STORYBLOK_LOGIN`, `STORYBLOK_REGION`); to check against its docs in the plan.
+- **The Storyblok CLI's variables:** **answered (2026-12-03, plan Task 0 Findings):** the current CLI (4.29.0) reads `STORYBLOK_LOGIN`, `STORYBLOK_TOKEN` and `STORYBLOK_REGION`, and only when all three are set, so a project's `storyblok` list holds `login`, `token` and `region`.
 
 ## Basis
 
@@ -266,19 +268,19 @@ Holes the design knows about and leaves open, as the developer judges them unlik
 |---|---|---|
 | A separate distro with interop off can't start `.exe` files, even with `C:` mounted | Verified | spike record, (a) round 2 continued; talking to `/run/WSL` sockets directly wasn't tested, hence the precaution |
 | The agent distro runs Node tools at the developer's speed | Verified | spike record: lint and test timings |
-| `op.exe` works from a background process in WSL, with one prompt that holds | Verified for a process started from a terminal | spike record, (b); from a systemd user unit, the 10-minute expiry and a second process: unverified, spike 2 |
+| `op.exe` works from a background process in WSL, with one prompt that holds | Verified, from a terminal and from a systemd user unit | spike record, (b); plan, Task 0 spike 2 (one prompt per WSL start, then calls a minute apart without one); the 10-minute expiry and a second process: unverified |
 | herdr shows status for Claude started over `ssh`, not through `wsl.exe` | Verified | spike record, herdr findings |
 | herdr's hook exits quietly without `HERDR_SOCKET_PATH` | Verified | read `~/.claude/hooks/herdr-agent-state.sh`: `[ -n "${HERDR_SOCKET_PATH:-}" ] \|\| exit 0` |
 | This machine's `.wslconfig` turns off idle shutdown; port 2222 is the developer's herdr `sshd` | Verified | `wsl/.wslconfig` (`instanceIdleTimeout=-1`), `linux/sshd_config.d/herdr-wsl.conf` (`Port 2222`) |
 | The client folders under `~/projects` are 755 today | Verified | `ls -ld ~/projects/*/` |
 | `mount` here supports id-mapped mounts; `X-mount.idmap` exists from util-linux 2.39; the kernel supports id-mapped ext4 (5.12) and tmpfs (6.3) | Verified | `mount --version` (2.41.5, built with `idmapping`); util-linux 2.39 release notes; `mount_setattr(2)` |
-| Id-mapped binds from `/mnt/wsl` work in WSL's kernel | Unverified | spike 1; if id maps fail, every client user would need uid 1000, and clients would be kept apart only by which folders are mounted, which loses file separation between clients |
-| `wsl.exe` can start and hold the agent distro from a Debian systemd unit | Unverified | spike 2; if not, the wrapper starts it on first use |
+| Id-mapped binds from `/mnt/wsl` work in WSL's kernel | Verified | plan, Task 0 spike 1: `X-mount.idmap=b:1000:2001:1` (the on-disk id first, the opposite of `mount(8)`'s description) showed the developer's files as `agent1`'s, files `agent1` wrote were uid 1000 on disk, and git raised no "dubious ownership" |
+| `wsl.exe` can start and hold the agent distro from a Debian systemd unit | Verified | plan, Task 0 spike 2: a system unit ran `sshd -D` in the spike distro through `wsl.exe`, and came back by itself after `wsl.exe --shutdown` |
 | `wsl.conf`'s `[interop]`, `[automount]`, `[boot] systemd` and `[user] default` keys as used | Verified | Microsoft's WSL config docs |
 | Rootless Docker needs `uidmap` and 65,536 subordinate ids; systemd is optional; `enable-linger` starts the daemon by itself | Verified | Docker's rootless docs and troubleshooting page; neither mentions WSL |
-| Rootless Docker runs per user in a WSL distro, and the Supabase CLI and Aspire use it through `DOCKER_HOST` | Unverified | neither documents `DOCKER_HOST`; both appear to go through the `docker` CLI, which honours it. Spike 3; if not, they're pointed at it explicitly (Supabase has `DOCKER_SOCKET`) or a `docker` context is set; if rootless Docker fails on WSL, rootless Podman is the fallback |
+| Rootless Docker runs per user in a WSL distro, and the Supabase CLI and Aspire use it through `DOCKER_HOST` | Verified | plan, Task 0 spike 3: `hello-world`, a Service Bus emulator, an Aspire AppHost's container and Supabase ran on one client user's daemon with only `DOCKER_HOST` set, reachable from the Windows browser. Supabase needs `[analytics] enabled = false` in the project's `config.toml`, as the developer's own Supabase on Docker in WSL does; with `hidepid` on, the daemon needs the `cgroupfs` cgroup driver (spike 5) |
 | `headersHelper` gives a remote MCP server's headers from a command's JSON output, on each connect | Verified | Claude Code's MCP docs: 10 s limit, overrides static `headers`, run without Claude's credential variables (the broker's client needs none) |
-| Managed settings in `/etc/claude-code/managed-settings.json` override user settings | Unverified | to check against Claude Code's settings docs in the plan; if not, the wrapper's merge is the only guard, and the agent can change its own settings during a session |
+| Managed settings in `/etc/claude-code/managed-settings.json` override user settings | Verified | Claude Code's managed-settings and settings docs: nothing in the user's own settings overrides a managed key (plan, Task 0 Findings) |
 | Next.js and Vite keep a value already in the environment over `.env.local` | Verified | Next.js environment-variable guide (`process.env` is checked first); Vite's env guide ("already exist … highest priority") |
 | The Azure CLI keeps service principal entries in plain text on Linux, under `AZURE_CONFIG_DIR`; the secret is passed with `--password` | Verified | Microsoft's MSAL-based Azure CLI page ("plaintext files on Linux"), its configuration page, and the `az login` reference; that the entries hold the secret itself is inferred, so the design treats the folder as holding it |
-| PowerShell can serve a Unix socket | Verified | .NET's `UnixDomainSocketEndPoint` docs, and a local test (bind, listen, accept in pwsh); reaching it from another distro through `/mnt/wsl` is spike 4 |
+| PowerShell can serve a Unix socket, reachable from another distro through `/mnt/wsl` | Verified | .NET's `UnixDomainSocketEndPoint` docs, a local test, and plan, Task 0 spike 4: a `pwsh` listener in Debian answered `agent1` in the agent distro, and the folder's mode refused `agent2` |
