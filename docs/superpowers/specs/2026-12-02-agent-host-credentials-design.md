@@ -96,7 +96,7 @@ A WSL distro of its own (name *provisional*: `agents`), Debian 13, installed by 
 - **Subordinate ids** for rootless Docker: each client user gets 65,536, from ranges that start above every real uid and don't overlap. Debian's `useradd` already allocates them this way (`SUB_UID_MIN 100000`, `SUB_UID_COUNT 65536` in `/etc/login.defs`); `agent status` checks `/etc/subuid` and `/etc/subgid`, as a range that included 1000 or another client's uid would let that client become it inside a user namespace.
 - **Tools installed by the set-up script, as root:** `git`, `libatomic1`, `curl`, `jq`, PowerShell 7, the Azure CLI, Docker's rootless packages and `uidmap`, `openssh-server`; and this design's own scripts (broker client, shims, start script) under `/usr/local`, root-owned. Node comes from the developer's fnm folder, bound read-only at the same path (as the spike did), so `.nvmrc` versions match the developer's. Claude Code is installed per client user (Anthropic's installer, into `~/.local`), so each updates on its own.
 - **Interop:** spike (a) showed `.exe` files don't start there, even with `C:` mounted. The `/run/WSL/*_interop` sockets still exist, open to every user, and a client user talking to them directly wasn't tested; as a precaution the start script makes `/run/WSL` mode 700.
-- **Other users' processes are hidden:** the start script remounts `/proc` with `hidepid=invisible`, so one client's agent can't read another's command lines (the `az` shim passes a service principal's secret as an argument). Unverified: the plan's spikes check it doesn't break systemd, logind or rootless Docker.
+- **Other users' processes are hidden:** the start script remounts `/proc` with `hidepid=invisible`, so one client's agent can't read another's command lines (the `az` shim passes a service principal's secret as an argument). Systemd and logind keep working under it (plan, Task 0 spike 5); rootless Docker does once each client user's daemon uses the `cgroupfs` cgroup driver (`~/.config/docker/daemon.json`), which means containers' CPU and memory limits have no effect.
 
 Root in the agent distro reaches everything under `/mnt/wsl`, so it stays the developer's.
 
@@ -171,7 +171,7 @@ A PowerShell 7 service in the developer's Debian (*provisional*: `agent-broker`)
       "<repo>": {
         "env": { ".env.local": ["op://Employee/<item>/<field>", "…"] },
         "az": { "tenant": "op://…", "clientId": "op://…", "secret": "op://…" },
-        "storyblok": { "token": "op://…", "region": "eu" },
+        "storyblok": { "login": "<email>", "token": "op://…", "region": "eu" },
         "mcp": { "<server>": { "type": "http", "url": "https://…", "headers": { "Authorization": "Bearer op://…" } } },
         "elevated": { "az": { "…": "…" } }
       }
@@ -258,7 +258,7 @@ Holes the design knows about and leaves open, as the developer judges them unlik
 - **Plain-text secrets still in the tree:** until every repo's env files are converted, the agent can read them, along with `local.settings.json`, `appsettings.Development.json` and any token in a `.git/config` remote URL. `agent status` could warn about env files with values that aren't `op://` references, and remote URLs with credentials. Converting them is the developer's work, per project.
 - **Aspire parameters:** Aspire's user secrets are in the developer's `~/.microsoft/usersecrets`, which the agent can't reach, so an AppHost that reads parameters from them will fail or ask for them in the agent distro. To decide per project: the parameters as `op://` references through `agent-secrets run` (Aspire reads `Parameters__<name>` from the environment; unverified).
 - **Read-only credentials per project:** a service principal with Reader rights per Azure subscription, and a read-only Storyblok token, made by the developer in each service; whether Storyblok has a read-only token the CLI can use is to be checked per space.
-- **The Storyblok CLI's variables:** which ones the current CLI reads (the sbx work used `STORYBLOK_TOKEN`, `STORYBLOK_LOGIN`, `STORYBLOK_REGION`); to check against its docs in the plan.
+- **The Storyblok CLI's variables:** **answered (2026-12-03, plan Task 0 Findings):** the current CLI (4.29.0) reads `STORYBLOK_LOGIN`, `STORYBLOK_TOKEN` and `STORYBLOK_REGION`, and only when all three are set, so a project's `storyblok` list holds `login`, `token` and `region`.
 
 ## Basis
 
@@ -266,19 +266,19 @@ Holes the design knows about and leaves open, as the developer judges them unlik
 |---|---|---|
 | A separate distro with interop off can't start `.exe` files, even with `C:` mounted | Verified | spike record, (a) round 2 continued; talking to `/run/WSL` sockets directly wasn't tested, hence the precaution |
 | The agent distro runs Node tools at the developer's speed | Verified | spike record: lint and test timings |
-| `op.exe` works from a background process in WSL, with one prompt that holds | Verified for a process started from a terminal | spike record, (b); from a systemd user unit, the 10-minute expiry and a second process: unverified, spike 2 |
+| `op.exe` works from a background process in WSL, with one prompt that holds | Verified, from a terminal and from a systemd user unit | spike record, (b); plan, Task 0 spike 2 (one prompt per WSL start, then calls a minute apart without one); the 10-minute expiry and a second process: unverified |
 | herdr shows status for Claude started over `ssh`, not through `wsl.exe` | Verified | spike record, herdr findings |
 | herdr's hook exits quietly without `HERDR_SOCKET_PATH` | Verified | read `~/.claude/hooks/herdr-agent-state.sh`: `[ -n "${HERDR_SOCKET_PATH:-}" ] \|\| exit 0` |
 | This machine's `.wslconfig` turns off idle shutdown; port 2222 is the developer's herdr `sshd` | Verified | `wsl/.wslconfig` (`instanceIdleTimeout=-1`), `linux/sshd_config.d/herdr-wsl.conf` (`Port 2222`) |
 | The client folders under `~/projects` are 755 today | Verified | `ls -ld ~/projects/*/` |
 | `mount` here supports id-mapped mounts; `X-mount.idmap` exists from util-linux 2.39; the kernel supports id-mapped ext4 (5.12) and tmpfs (6.3) | Verified | `mount --version` (2.41.5, built with `idmapping`); util-linux 2.39 release notes; `mount_setattr(2)` |
-| Id-mapped binds from `/mnt/wsl` work in WSL's kernel | Unverified | spike 1; if id maps fail, every client user would need uid 1000, and clients would be kept apart only by which folders are mounted, which loses file separation between clients |
-| `wsl.exe` can start and hold the agent distro from a Debian systemd unit | Unverified | spike 2; if not, the wrapper starts it on first use |
+| Id-mapped binds from `/mnt/wsl` work in WSL's kernel | Verified | plan, Task 0 spike 1: `X-mount.idmap=b:1000:2001:1` (the on-disk id first, the opposite of `mount(8)`'s description) showed the developer's files as `agent1`'s, files `agent1` wrote were uid 1000 on disk, and git raised no "dubious ownership" |
+| `wsl.exe` can start and hold the agent distro from a Debian systemd unit | Verified | plan, Task 0 spike 2: a system unit ran `sshd -D` in the spike distro through `wsl.exe`, and came back by itself after `wsl.exe --shutdown` |
 | `wsl.conf`'s `[interop]`, `[automount]`, `[boot] systemd` and `[user] default` keys as used | Verified | Microsoft's WSL config docs |
 | Rootless Docker needs `uidmap` and 65,536 subordinate ids; systemd is optional; `enable-linger` starts the daemon by itself | Verified | Docker's rootless docs and troubleshooting page; neither mentions WSL |
-| Rootless Docker runs per user in a WSL distro, and the Supabase CLI and Aspire use it through `DOCKER_HOST` | Unverified | neither documents `DOCKER_HOST`; both appear to go through the `docker` CLI, which honours it. Spike 3; if not, they're pointed at it explicitly (Supabase has `DOCKER_SOCKET`) or a `docker` context is set; if rootless Docker fails on WSL, rootless Podman is the fallback |
+| Rootless Docker runs per user in a WSL distro, and the Supabase CLI and Aspire use it through `DOCKER_HOST` | Verified | plan, Task 0 spike 3: `hello-world`, a Service Bus emulator, an Aspire AppHost's container and Supabase ran on one client user's daemon with only `DOCKER_HOST` set, reachable from the Windows browser. Supabase needs `[analytics] enabled = false` in the project's `config.toml`, as the developer's own Supabase on Docker in WSL does; with `hidepid` on, the daemon needs the `cgroupfs` cgroup driver (spike 5) |
 | `headersHelper` gives a remote MCP server's headers from a command's JSON output, on each connect | Verified | Claude Code's MCP docs: 10 s limit, overrides static `headers`, run without Claude's credential variables (the broker's client needs none) |
-| Managed settings in `/etc/claude-code/managed-settings.json` override user settings | Unverified | to check against Claude Code's settings docs in the plan; if not, the wrapper's merge is the only guard, and the agent can change its own settings during a session |
+| Managed settings in `/etc/claude-code/managed-settings.json` override user settings | Verified | Claude Code's managed-settings and settings docs: nothing in the user's own settings overrides a managed key (plan, Task 0 Findings) |
 | Next.js and Vite keep a value already in the environment over `.env.local` | Verified | Next.js environment-variable guide (`process.env` is checked first); Vite's env guide ("already exist … highest priority") |
 | The Azure CLI keeps service principal entries in plain text on Linux, under `AZURE_CONFIG_DIR`; the secret is passed with `--password` | Verified | Microsoft's MSAL-based Azure CLI page ("plaintext files on Linux"), its configuration page, and the `az login` reference; that the entries hold the secret itself is inferred, so the design treats the folder as holding it |
-| PowerShell can serve a Unix socket | Verified | .NET's `UnixDomainSocketEndPoint` docs, and a local test (bind, listen, accept in pwsh); reaching it from another distro through `/mnt/wsl` is spike 4 |
+| PowerShell can serve a Unix socket, reachable from another distro through `/mnt/wsl` | Verified | .NET's `UnixDomainSocketEndPoint` docs, a local test, and plan, Task 0 spike 4: a `pwsh` listener in Debian answered `agent1` in the agent distro, and the folder's mode refused `agent2` |
