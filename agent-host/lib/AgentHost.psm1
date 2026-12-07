@@ -9,7 +9,8 @@ $script:ReferencePattern = '^' + [regex]::Escape($script:ReferencePrefix) + '\S'
 
 function Read-AgentHostConfig {
   [OutputType([object])]
-  param([string]$Path = '/etc/agent-host/config.json')
+  # AGENT_HOST_CONFIG points at another config, for the tests; set-up writes the real one here.
+  param([string]$Path = $(if ($env:AGENT_HOST_CONFIG) { $env:AGENT_HOST_CONFIG } else { '/etc/agent-host/config.json' }))
   if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
     throw "agent host config not found at $Path; setup.ps1 writes it"
   }
@@ -233,5 +234,5 @@ function ConvertFrom-Duration {
   if ($Matches[2] -eq 'm') { [timespan]::FromMinutes([int]$Matches[1]) } else { [timespan]::FromHours([int]$Matches[1]) }
 }
 
-Export-ModuleMember -Function Read-AgentHostConfig, Get-AgentLocation, Get-AgentUserName, Read-AgentClientList,
+Export-ModuleMember -Function Read-AgentHostConfig, Resolve-RealPath, Get-AgentLocation, Get-AgentUserName, Read-AgentClientList,
   Get-AgentProjectList, Read-EnvFile, Split-HeaderReference, ConvertFrom-Duration

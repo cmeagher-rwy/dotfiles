@@ -1,0 +1,3 @@
+#!/bin/sh
+# Set-up installs the scripts in /usr/local/lib/agent-host; AGENT_HOST_LIB points at another copy, for the tests.
+exec pwsh -NoProfile -File "${AGENT_HOST_LIB:-/usr/local/lib/agent-host}/storyblok.ps1" "$@"
