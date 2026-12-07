@@ -1,0 +1,11 @@
+[Unit]
+Description=Agent host broker: resolves 1Password references for client agents
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/pwsh -NoProfile -File @DOTFILES@/agent-host/agent-broker.ps1
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

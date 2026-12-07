@@ -122,4 +122,61 @@ function Set-Upstream {
   Invoke-FixtureGit $other push -q origin main
 }
 
-Export-ModuleMember -Function New-SyncFixture, Remove-SyncFixture, Invoke-SyncScript, Set-Upstream, Write-FixtureFile, Read-FixtureFile
+# Sends one line to a Unix socket and returns the line it answers with, or throws after the timeout.
+function Invoke-SocketLine {
+  param([Parameter(Mandatory)][string]$Socket, [Parameter(Mandatory)][string]$Line, [int]$TimeoutSeconds = 5)
+  $client = [System.Net.Sockets.Socket]::new([System.Net.Sockets.AddressFamily]::Unix,
+    [System.Net.Sockets.SocketType]::Stream, [System.Net.Sockets.ProtocolType]::Unspecified)
+  try {
+    $client.ReceiveTimeout = $TimeoutSeconds * 1000
+    $client.Connect([System.Net.Sockets.UnixDomainSocketEndPoint]::new($Socket))
+    $stream = [System.Net.Sockets.NetworkStream]::new($client, $false)
+    $writer = [IO.StreamWriter]::new($stream)
+    $writer.Write("$Line`n")
+    $writer.Flush()
+    [IO.StreamReader]::new($stream).ReadLine()
+  } finally {
+    $client.Dispose()
+  }
+}
+
+# A stand-in for the broker on a Unix socket: answers each request with -Responses[<op>] (as JSON) and records the
+# requests, for tests of the broker's clients. It runs in a runspace of its own rather than a thread job, as a thread
+# job doesn't start while the test's runspace is blocked reading the answer. Stop it with Stop-FakeBroker.
+function Start-FakeBroker {
+  param([Parameter(Mandatory)][string]$Socket, [Parameter(Mandatory)][hashtable]$Responses)
+  $listener = [System.Net.Sockets.Socket]::new([System.Net.Sockets.AddressFamily]::Unix,
+    [System.Net.Sockets.SocketType]::Stream, [System.Net.Sockets.ProtocolType]::Unspecified)
+  $listener.Bind([System.Net.Sockets.UnixDomainSocketEndPoint]::new($Socket))
+  $listener.Listen(8)
+  $requests = [System.Collections.ArrayList]::Synchronized([System.Collections.ArrayList]::new())
+  $ps = [powershell]::Create()
+  $ps.AddScript({
+      param($listener, $requests, $responses)
+      while ($true) {
+        try { $conn = $listener.Accept() } catch { return }
+        try {
+          $stream = [System.Net.Sockets.NetworkStream]::new($conn, $true)
+          $request = [IO.StreamReader]::new($stream).ReadLine() | ConvertFrom-Json -AsHashtable
+          $requests.Add($request) | Out-Null
+          $response = if ($responses.ContainsKey($request.op)) { $responses[$request.op] }
+          else { @{ ok = $false; error = "the fake broker has no response for $($request.op)" } }
+          $writer = [IO.StreamWriter]::new($stream)
+          $writer.Write(($response | ConvertTo-Json -Compress -Depth 10) + "`n")
+          $writer.Flush()
+        } finally { $conn.Dispose() }
+      }
+    }.ToString()).AddArgument($listener).AddArgument($requests).AddArgument($Responses) | Out-Null
+  [pscustomobject]@{ Socket = $Socket; Requests = $requests; Listener = $listener; PowerShell = $ps; Handle = $ps.BeginInvoke() }
+}
+
+function Stop-FakeBroker {
+  param([Parameter(Mandatory)]$Broker)
+  $Broker.Listener.Dispose()
+  $Broker.Handle.AsyncWaitHandle.WaitOne(5000) | Out-Null
+  $Broker.PowerShell.Dispose()
+  Remove-Item -LiteralPath $Broker.Socket -ErrorAction SilentlyContinue
+}
+
+Export-ModuleMember -Function New-SyncFixture, Remove-SyncFixture, Invoke-SyncScript, Set-Upstream, Write-FixtureFile, Read-FixtureFile,
+  Invoke-SocketLine, Start-FakeBroker, Stop-FakeBroker

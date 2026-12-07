@@ -13,6 +13,7 @@
     { "source": "claude/.claude/settings.json", "linux": "~/.claude/settings.json" },
     { "source": "claude/.claude/CLAUDE.md", "linux": "~/.claude/CLAUDE.md" },
     { "source": "claude/.claude/CLAUDE.sandbox.md", "linux": "~/.claude/CLAUDE.sandbox.md" },
-    { "source": "sbx/.sbxenv.yaml", "linux": "~/.sbxenv.yaml" }
+    { "source": "sbx/.sbxenv.yaml", "linux": "~/.sbxenv.yaml" },
+    { "source": "agent-host/systemd/.config/systemd/user/agent-broker.service", "linux": "~/.config/systemd/user/agent-broker.service" }
   ]
 }
