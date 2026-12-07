@@ -141,12 +141,12 @@ The design's spikes, in the existing `agents-spike` distro, with two new users s
 - Produces:
   - `New-ClaudeAgentConfig -ClaudeDir <string> -BaseSettings <hashtable>` → `@{ Settings = <hashtable>; ClaudeMd = <string>; Marketplaces = <object[]>; Log = <string[]> }`. `-BaseSettings` is the fixed base (`permissions.disableBypassPermissionsMode = 'disable'`). The wrapper prints each `Log` line with `Write-Skip`.
   - `Get-ClaudeMarketplaces -Settings <hashtable> -KnownMarketplaces <object>` → `@{ Name; Source }` per marketplace named in `extraKnownMarketplaces` or after the `@` of an enabled plugin; `Source` `$null` when neither gives one (left to Claude Code).
-- Rules (from `sbx/kits/claude-user-config/README.md` steps 1 to 4 and its scripts): base, then `settings.json`, then `settings.agent.json`, each over the one before; hook lists joined per event, de-duplicated by matcher and command; Windows-only hooks dropped; from the user's file only, `env` entries matching `TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL` and `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`, `otelHeadersHelper` dropped; `null` means not set; a `bypassPermissions` `defaultMode` dropped; `env.CLAUDE_CODE_PLUGIN_PREFER_HTTPS = "1"` unless set, as client users have no GitHub SSH key. `CLAUDE.md` is the user's then the overlay's, under `# The user's own instructions`. Each drop is logged by name only.
+- Rules (from `sbx/kits/claude-user-config/README.md` steps 1 to 4 and its scripts): base, then `settings.json`, then `settings.agent.json`, each over the one before; hook lists joined per event, de-duplicated by matcher and command; Windows-only hooks dropped; from the user's file only, `env` entries matching `TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL` and `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`, `otelHeadersHelper` dropped; `null` means not set; a `bypassPermissions` `defaultMode` dropped; `env.CLAUDE_CODE_PLUGIN_PREFER_HTTPS = "1"` unless set, as client users have no GitHub SSH key. For the same reason, `Get-ClaudeMarketplaces` gives a `git` source on GitHub's SSH URL (`git@github.com:` or `ssh://git@github.com/`) as its `https://github.com/` URL, in place of the kit's git `insteadOf` setting. `CLAUDE.md` is the user's then the overlay's, under `# The user's own instructions`. Each drop is logged by name only.
 
-- [ ] **Step 1: Write the failing tests,** porting the `claude-user-config merge` and `marketplaces` cases from `tests/SbxKits.Tests.ps1` (the base stands in for `sbx`'s settings; the git `insteadOf` and `.CLAUDE.sbx.md` cases don't apply), plus: `never returns a dropped credential's value anywhere in the result or log`; `starts from the base, not a previous result` (two calls with different overlays: only the second's hooks).
-- [ ] **Step 2: Run.** Expected: FAIL.
-- [ ] **Step 3: Implement.** The kit's bash stays as it is.
-- [ ] **Step 4: Run.** Expected: PASS; whole suite PASS (the kit's tests unchanged).
+- [x] **Step 1: Write the failing tests,** porting the `claude-user-config merge` and `marketplaces` cases from `tests/SbxKits.Tests.ps1` (the base stands in for `sbx`'s settings; the git `insteadOf` and `.CLAUDE.sbx.md` cases don't apply), plus: `never returns a dropped credential's value anywhere in the result or log`; `starts from the base, not a previous result` (two calls with different overlays: only the second's hooks).
+- [x] **Step 2: Run.** Expected: FAIL.
+- [x] **Step 3: Implement.** The kit's bash stays as it is.
+- [x] **Step 4: Run.** Expected: PASS; whole suite PASS (the kit's tests unchanged).
 - [ ] **Step 5: Developer reviews and commits.**
 
 ### Task 4: The agent distro's scripts
@@ -324,6 +324,7 @@ From the spike record: WSL 3.0.5.0; Debian 13 (default) and `docker-desktop`; `o
 
 ## Addenda
 
+- **The broker has no per-client connection limit** (Task 2, 2026-12-07): each connection holds a runspace from a pool of 128 for up to 30 s while it waits for a line, so a client's agent opening many silent connections could stall every client's requests for about 30 s. Accepted for now by the developer; revisit if it's hit.
 - **`Read-EnvFile` reads one-line values only** (Task 1, 2026-12-07): no multi-line quoted values, and double quotes are literal (`\n` stays two characters). A file using either is refused, naming the file and line. Deferred by the developer until a project needs it.
 - **property-search's migrations fail on a fresh database** with `type "geometry" does not exist` at `public.location` (PostGIS's types aren't there when the table is created). The project's own SQL, not the agent set-up; deferred by the developer (2026-12-03), who expects an easy fix in that project.
 - **Supabase's analytics, answered (2026-12-03):** Supabase on Docker in WSL needs `[analytics] enabled = false` for the developer as well as for agents, so it's the project's `config.toml` setting and nothing in the agent set-up; Task 6's README says so.
