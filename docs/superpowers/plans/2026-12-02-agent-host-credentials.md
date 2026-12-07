@@ -193,22 +193,24 @@ The design's spikes, in the existing `agents-spike` distro, with two new users s
 **Interfaces:**
 - Consumes: Tasks 1 to 3; the control-socket protocol; `Start-FakeBroker`.
 - Produces:
-  - `agent claude [--grant <duration>] [<claude args>…]` (`--grant` only as the first argument): `Get-AgentLocation` (projects root `<home>/projects`); checks `sshd` answers on the config's port (else says so and to run `agent status`); `grants` → if none open for the project, prints `kinds`, asks `[y/N]`, then `open` with `--grant` or `8h`; builds `New-ClaudeAgentConfig` from `~/.claude` (base: `disableBypassPermissionsMode`), printing its `Log`, plus the list's `mcp` entries (type, URL and header names only) and its `commands` (names and env file paths); runs `ssh -a -x -o ClearAllForwardings=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/agents/known_hosts -p <port> -i ~/.ssh/agents/<client> agent-<client>@127.0.0.1 agent-receive-config -ProjectPath <project path>` with the JSON on stdin; then `ssh -t` (same options, no `BatchMode`) running `agent-session <path> -- <args>` (quoted with `ConvertTo-ShellArgument`). Exits with Claude's code.
+  - `agent claude [--grant <duration>] [<claude args>…]` (`--grant` only as the first argument): `Get-AgentLocation` (projects root `<home>/projects`); checks `sshd` answers on the config's port (else says so and to run `agent status`); `grants` → if none open for the project, prints `kinds`, asks `[y/N]`, then `open` with `--grant` or `8h` (on no, starts nothing and exits 1); builds `New-ClaudeAgentConfig` from `~/.claude` (base: `disableBypassPermissionsMode`), printing its `Log`, plus the list's `mcp` entries (type, URL and header names only) and its `commands` (names and env file paths); runs `ssh -a -x -o ClearAllForwardings=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/agents/known_hosts -p <port> -i ~/.ssh/agents/<client> agent-<client>@127.0.0.1 agent-receive-config -ProjectPath <project path>` with the JSON on stdin; then `ssh -t` (same options, no `BatchMode`) running `agent-session <path> -- <args>` (quoted with `ConvertTo-ShellArgument`). Exits with Claude's code.
+  - The control socket is `$XDG_RUNTIME_DIR/agent-broker.sock`, the broker's default; `wsl.exe` is `/mnt/c/WINDOWS/system32/wsl.exe`, overridable with `AGENT_WSL` for tests.
   - `agent elevate [--for <duration>]` (default `30m`), in a project folder.
   - `agent revoke [<client>]`: the current project's grant, or every grant of `<client>`.
   - `agent log [<client>] [--lines <n>]`.
-  - `agent status`: the agent distro running; `sshd` answering; per client: folder mode 700, bind at `/mnt/wsl/agents/<client>`, broker socket present; `/etc/subuid` and `/etc/subgid` ranges (read in the agent distro over ssh as the first client, as they're world-readable) don't overlap each other or any client uid or 1000; every folder the developer's `CLAUDE_CODE_PLUGIN_DIRS` names is in the config's `shared`; open grants. `Write-Ok`/`Write-Warn` lines; exit 1 if any warning.
+  - `agent status`: the agent distro running; `sshd` answering; per client: folder mode 700, bind at `/mnt/wsl/agents/<client>`, broker socket present; `/etc/subuid` and `/etc/subgid` ranges (read in the agent distro over ssh as the first client, as they're world-readable) don't overlap each other or any client uid or 1000; every folder the developer's `CLAUDE_CODE_PLUGIN_DIRS` names (from the environment, else `~/.claude/settings.json`'s `env`; `:`-separated, a leading `~` expanded, as Claude Code reads it) is in the config's `shared`, and so is `~/.claude/hooks` when it exists; open grants. `Write-Ok`/`Write-Warn` lines; exit 1 if any warning.
 
-- [ ] **Step 1: Write the failing tests** with fake `ssh` (records arguments and stdin) and a fake control socket:
+- [x] **Step 1: Write the failing tests** with fake `ssh` (records arguments and stdin) and a fake control socket:
   - `asks before opening a grant, and doesn't when one is open`; `answering no starts nothing`; `--grant 2h opens a 2h grant`.
   - `sends the merged config on stdin, never the developer's settings file` (stdin has no `TOKEN`-named entry from the fixture).
   - `starts agent-session with the same absolute path and quoted arguments`.
   - `stops before ssh when sshd doesn't answer`.
   - `refuses outside a repo` (Review Focus 1).
-  - `status flags a client folder that isn't 700, overlapping subordinate ids, and a plugin folder not shared`.
-- [ ] **Step 2: Run.** Expected: FAIL.
-- [ ] **Step 3: Implement**, and add the alias.
-- [ ] **Step 4: Run.** Expected: PASS; whole suite PASS.
+  - `status flags a client folder that isn't 700, overlapping subordinate ids, and a plugin or hooks folder not shared`.
+  - `elevate, revoke and log send the project, or the client given, to the broker`.
+- [x] **Step 2: Run.** Expected: FAIL.
+- [x] **Step 3: Implement**, and add the alias.
+- [x] **Step 4: Run.** Expected: PASS; whole suite PASS.
 - [ ] **Step 5: Developer reviews and commits.**
 
 ### Task 6: Set-up, start-up and the agent distro
