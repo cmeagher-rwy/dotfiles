@@ -392,27 +392,3 @@ printf 'der:%s' "$(basename "$in")"
     Get-ChildItem (Split-Path $case.Policy) | Should -HaveCount 1
   }
 }
-
-Describe 'generic kits and recipes' {
-  # Values from this machine and its user, so the test itself names no one.
-  It 'name no user, machine or vault' {
-    $root = Join-Path $PSScriptRoot '../sbx'
-    $files = @(Get-ChildItem -Recurse -File (Join-Path $root 'kits'), (Join-Path $root 'recipes')) + @(Get-Item (Join-Path $root 'README.md'))
-    $personal = @([Environment]::UserName, [Environment]::MachineName) + @("$(git config user.name 2>$null)" -split '\s+') |
-      Where-Object { $_ -and $_.Length -ge 3 -and $_ -notin 'agent', 'user', 'root' }
-    $patterns = @(
-      '/home/(?!agent\b|<user>)[A-Za-z0-9._-]+'
-      '[A-Za-z]:\\Users\\(?!<user>)[A-Za-z0-9._-]+'
-      'op://[^\s"''`<]+'
-    ) + @($personal | ForEach-Object { '\b' + [regex]::Escape($_) + '\b' })
-    $hits = foreach ($file in $files) {
-      $lines = Get-Content $file.FullName
-      for ($i = 0; $i -lt $lines.Count; $i++) {
-        foreach ($pattern in $patterns) {
-          if ($lines[$i] -match $pattern) { "$($file.Name):$($i + 1): $($Matches[0])" }
-        }
-      }
-    }
-    $hits | Should -BeNullOrEmpty
-  }
-}

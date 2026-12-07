@@ -48,14 +48,14 @@ The design's spikes, in the existing `agents-spike` distro, with two new users s
 - [x] **Step 4: Spike 3, rootless Docker.** Claude prepares `spike-rootless-root.sh` and `spike-rootless-agent1.sh`; developer runs the first (as root in `agents-spike` through `wsl.exe`): install `uidmap`, `dbus-user-session`, `slirp4netns`, Docker's packages and `docker-ce-rootless-extras` (Docker's apt repo for Debian 13), confirm `agent1`'s range in `/etc/subuid` doesn't include 1000 or 2002, `loginctl enable-linger agent1`; then the second, as `agent1` over ssh: `dockerd-rootless-setuptool.sh install`. As `agent1`, with `DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock`: `docker run --rm hello-world`; `supabase start` in a client repo that uses it (CLI through `npx`); an Aspire AppHost that starts a container; a Service Bus emulator compose file. Record: each runs on `agent1`'s daemon (listed by `docker ps` as `agent1`, not by `docker ps` in Debian), a published port answers from the developer's Windows browser, and what Supabase or Aspire need if they ignore `DOCKER_HOST` (`DOCKER_SOCKET`, a `docker context`). Undo: `supabase stop`, `dockerd-rootless-setuptool.sh uninstall`, `apt purge` the packages.
 - [x] **Step 5: Spike 4 and 5, sockets and processes.** Claude writes `spike-socket.ps1` (a listener that `chmod 666`s its socket and answers each line with `ok`) and a client. The developer runs the root part (`/mnt/wsl/agent-broker/spike` owned 1000:2001, mode 750) and, in `agents-spike` as root, `mount -o remount,hidepid=invisible /proc`; Claude starts the listener in Debian (local, undone by stopping it). Developer checks: `agent1` connects and gets `ok`; `agent2` gets permission denied; a listener on `$XDG_RUNTIME_DIR/spike.sock` (600) isn't reachable from `agents-spike`; with a marker (`sleep 301`) running as `agent1`, `ps -eo user,args` as `agent2` doesn't list it; `systemctl status`, `loginctl` and `agent1`'s rootless Docker still work after the remount. Undo: stop the listener, remove the folder, `mount -o remount,hidepid=off /proc`. The client is `nc -U` from `netcat-openbsd`, installed by the root part.
 - [x] **Step 6: Developer removes the spike distro** (`r2-undo.sh`, the background `sshd` if still running, the Step 2 bind, `rm ~/.ssh/agents-spike ~/.ssh/agents-spike.pub`); Claude checks `wsl.exe -l -v`, `findmnt /mnt/wsl/agents` and the key's absence, and records it. The client folder stays 700 (Task 6 sets every client's).
-- [ ] **Step 7: Developer reviews the findings and commits.**
+- [x] **Step 7: Developer reviews the findings and commits.**
 
 ### Task 1: `AgentHost` module: layout, clients, projects, lists and env files
 
 **Files:**
 - Create: `agent-host/lib/AgentHost.psm1`
 - Create: fixtures shared by Tasks 1 to 6 under `tests/fixtures/agent-host/`: `config.json` (an `/etc/agent-host/config.json` with two clients), `agent-broker/client-a.json`, `env/*.env`, `claude/{settings.json,settings.agent.json,CLAUDE.md,CLAUDE.agent.md,plugins/known_marketplaces.json}`. `client-a.json` has two projects: `repo-a` with `env` (`.env.local` and `.env.test` lists), `az`, `storyblok` (`login` a plain email, `token` a reference, `region` a plain region code such as `eu`: the Storyblok CLI needs all three), an `mcp` server `docs` (`"type": "http"`, a URL, `"Authorization": "Bearer op://Vault/Item/token"`), an `env` list for `.env.cloudflare` with `commands` `{ "wrangler": [".env.cloudflare"] }`, and an `elevated` with `az` and an extra `.env.local` reference; `repo-b` with only `env`. The env fixtures cover Review Focus 2: `export` prefix, single and double quotes, a comment line, a trailing comment, `=` in a value, CRLF, a plain value, a reference not on the list. The Claude fixtures copy the shape of `tests/fixtures/sbx/claude-user-config/`, plus a credential-looking `env` entry, a Windows-only hook and a marketplace given as a `git@` URL.
-- Modify: `tests/SbxKits.Tests.ps1` (the `generic kits and recipes` test's file list also takes `agent-host/` and `tests/fixtures/agent-host/`, allowing `op://Vault/` references) — or move that test to `tests/Generic.Tests.ps1` if it reads better there; behaviour unchanged for `sbx/`.
+- Modify: `tests/SbxKits.Tests.ps1` (its `generic kits and recipes` test moves to a new `tests/Generic.Tests.ps1`, unchanged for `sbx/`, beside a second test over `agent-host/` and `tests/fixtures/agent-host/` that allows `op://Vault/` references).
 - Test: `tests/AgentHost.Tests.ps1`
 
 **Interfaces:**
@@ -65,11 +65,11 @@ The design's spikes, in the existing `agents-spike` distro, with two new users s
   - `Get-AgentUserName -Client <string>` → `agent-<client>`; throws if not a valid Linux user name (`^[a-z_][a-z0-9_-]{0,31}$`).
   - `Read-AgentClientList -Path <string>` → the parsed list; throws naming the file and key on an unknown key, or a value that isn't an `op://` reference where one is expected (MCP header values may have a prefix; `storyblok.login` and `storyblok.region` are plain values); throws if `storyblok` lacks any of `login`, `token`, `region`; throws on a `commands` name that isn't a plain command name (`^[A-Za-z0-9._-]+$`) or is one of the distro's own (`az`, `storyblok`, `claude`, `agent-*`), or that names an env file not in that project's `env` (or its elevated `env`).
   - `Get-AgentProjectList -List <object> -Project <string> [-Elevated]` → the project's entry; with `-Elevated`, each `env` file's list is the union of both, and `az`, `storyblok`, each `mcp` server and each `commands` entry are replaced by the elevated entry where it has one. Throws if the project isn't listed.
-  - `Read-EnvFile -Path <string>` → ordered entries `@{ Name; Value; Reference }` (`Reference` set when the value, unquoted, starts with `op://`).
-  - `Split-HeaderReference -Value <string>` → `@{ Prefix; Reference }` (reference from `op://` to the end; `$null` if none).
+  - `Read-EnvFile -Path <string>` → ordered entries `@{ Name; Value; Reference }` (`Reference` set when the value, unquoted, starts with `op://`); throws `<path>:<line>: expected NAME=value` on any other non-comment line.
+  - `Split-HeaderReference -Value <string>` → `@{ Prefix; Reference }` (reference from `op://` to the end), or `$null` when the value holds no reference.
   - `ConvertFrom-Duration -Text <string>` → `[timespan]` for `<n>m` and `<n>h`; throws otherwise.
 
-- [ ] **Step 1: Write the failing tests** (`Describe` per function), against temp folders and the fixtures:
+- [x] **Step 1: Write the failing tests** (`Describe` per function), against temp folders and the fixtures:
   - `finds client and project from a deep subfolder` → `Client 'client-a'`, `Project 'repo-a'`; `follows a symlink into the projects root`; `refuses the client folder itself, and a folder outside the root` with the message above.
   - `refuses a client name that isn't a valid user name` (`Client.Name`, `1client`).
   - `reads each env form` (Review Focus 2): one assertion per fixture line; CRLF gives no `` `r `` in values.
@@ -80,9 +80,9 @@ The design's spikes, in the existing `agents-spike` distro, with two new users s
   - `splits "Bearer op://Vault/Item/token"` → `Prefix 'Bearer '`, `Reference 'op://Vault/Item/token'`.
   - `reads 30m and 8h, and refuses 30`.
   - The generic-names test passes over the new folders.
-- [ ] **Step 2: Run** `pwsh -c 'Invoke-Pester tests/AgentHost.Tests.ps1'`. Expected: FAIL (module missing).
-- [ ] **Step 3: Implement** in `agent-host/lib/AgentHost.psm1`, matching `lib/Common.psm1`'s shape (header, `[OutputType]`, `Export-ModuleMember`).
-- [ ] **Step 4: Run the tests.** Expected: PASS. Then the whole suite, `pwsh -c 'Invoke-Pester tests'`: PASS.
+- [x] **Step 2: Run** `pwsh -c 'Invoke-Pester tests/AgentHost.Tests.ps1'`. Expected: FAIL (module missing).
+- [x] **Step 3: Implement** in `agent-host/lib/AgentHost.psm1`, matching `lib/Common.psm1`'s shape (header, `[OutputType]`, `Export-ModuleMember`).
+- [x] **Step 4: Run the tests.** Expected: PASS. Then the whole suite, `pwsh -c 'Invoke-Pester tests'`: PASS.
 - [ ] **Step 5: Developer reviews and commits.**
 
 ### Task 2: The broker

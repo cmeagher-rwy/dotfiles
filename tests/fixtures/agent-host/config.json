@@ -1,0 +1,16 @@
+{
+  "user": "<user>",
+  "home": "/home/<user>",
+  "distro": "agents",
+  "port": 2223,
+  "fnmDir": "/home/<user>/.local/share/fnm",
+  "shared": [
+    "/home/<user>/.local/share/fnm",
+    "/home/<user>/.claude/hooks",
+    "/home/<user>/.dotfiles/claude/.claude/local-plugins"
+  ],
+  "clients": [
+    { "name": "client-a", "user": "agent-client-a", "uid": 2001, "gid": 2001 },
+    { "name": "client-b", "user": "agent-client-b", "uid": 2002, "gid": 2002 }
+  ]
+}

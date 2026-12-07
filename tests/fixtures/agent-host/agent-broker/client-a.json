@@ -1,0 +1,36 @@
+{
+  "projects": {
+    "repo-a": {
+      "env": {
+        ".env.local": ["op://Vault/Repo A/api key", "op://Vault/Repo A/preview token"],
+        ".env.test": ["op://Vault/Repo A/test key"],
+        ".env.cloudflare": ["op://Vault/Repo A Cloudflare/token"]
+      },
+      "az": {
+        "tenant": "op://Vault/Repo A Azure reader/tenant",
+        "clientId": "op://Vault/Repo A Azure reader/client id",
+        "secret": "op://Vault/Repo A Azure reader/secret"
+      },
+      "storyblok": { "login": "agent@example.com", "token": "op://Vault/Repo A Storyblok/token", "region": "eu" },
+      "mcp": {
+        "docs": {
+          "type": "http",
+          "url": "https://docs.example.com/mcp",
+          "headers": { "Authorization": "Bearer op://Vault/Item/token" }
+        }
+      },
+      "commands": { "wrangler": [".env.cloudflare"] },
+      "elevated": {
+        "env": { ".env.local": ["op://Vault/Repo A/admin key"] },
+        "az": {
+          "tenant": "op://Vault/Repo A Azure writer/tenant",
+          "clientId": "op://Vault/Repo A Azure writer/client id",
+          "secret": "op://Vault/Repo A Azure writer/secret"
+        }
+      }
+    },
+    "repo-b": {
+      "env": { ".env.local": ["op://Vault/Repo B/api key"] }
+    }
+  }
+}
