@@ -180,13 +180,19 @@ Describe 'agent-secrets' -Skip:$NotLinux {
     try {
       $silent.Bind([System.Net.Sockets.UnixDomainSocketEndPoint]::new("$($Case.Root)/silent.sock"))
       $silent.Listen(4)
+      # PowerShell's start-up varies with the machine's load, so it's measured here and taken off: a run that only
+      # prints the usage, against one that waits on the broker.
       $timer = [System.Diagnostics.Stopwatch]::StartNew()
+      Invoke-Distro $Case 'agent-secrets' @() | Out-Null
+      $startUp = $timer.Elapsed.TotalSeconds
+      $timer.Restart()
       $result = Invoke-Distro $Case 'agent-secrets' @('headers', 'docs') -Environment @{ AGENT_BROKER_SOCKET = "$($Case.Root)/silent.sock" }
       $timer.Stop()
       $result.ExitCode | Should -Be 1
       $result.Err | Should -BeLike '*agent status*'
-      # 8 s for the broker, plus PowerShell's start-up.
-      $timer.Elapsed.TotalSeconds | Should -BeLessThan 12
+      # The broker gets 8 s; the rest is room for start-up varying between the two runs, while a wait well past
+      # headersHelper's 10 s still fails.
+      ($timer.Elapsed.TotalSeconds - $startUp) | Should -BeLessThan 12
     } finally { $silent.Dispose() }
   }
 
