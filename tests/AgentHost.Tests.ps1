@@ -249,3 +249,15 @@ Describe 'ConvertFrom-Duration' {
     { ConvertFrom-Duration -Text $Text } | Should -Throw "*$Text*"
   }
 }
+
+Describe 'Get-ClaudePluginDirs' {
+  It "takes the value given, else settings.json's env, split on : with ~ as the home" {
+    $homePath = Join-Path $TestDrive 'plugin-dirs'
+    New-Item -ItemType Directory -Force -Path "$homePath/.claude" | Out-Null
+    '{ "env": { "CLAUDE_CODE_PLUGIN_DIRS": "~/a:/opt/b" } }' | Set-Content "$homePath/.claude/settings.json"
+    Get-ClaudePluginDirs -HomePath $homePath | Should -Be "$homePath/a", '/opt/b'
+    Get-ClaudePluginDirs -HomePath $homePath -Value '/given' | Should -Be '/given'
+    Remove-Item "$homePath/.claude/settings.json"
+    @(Get-ClaudePluginDirs -HomePath $homePath).Count | Should -Be 0
+  }
+}

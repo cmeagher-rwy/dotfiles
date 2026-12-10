@@ -1,0 +1,20 @@
+# Installed by agent-host/setup.ps1, which fills in @WSL@ and @DISTRO@. Makes the shares in Debian, then starts the
+# agent distro's own start script and holds the distro open while its sshd runs.
+[Unit]
+Description=Agent distro: shares and sshd
+After=local-fs.target
+
+[Service]
+Type=simple
+ExecStartPre=/usr/bin/pwsh -NoProfile -File /usr/local/lib/agent-host/agent-host-start.ps1
+ExecStart=@WSL@ -d @DISTRO@ -u root --exec /usr/bin/pwsh -NoProfile -File /usr/local/lib/agent-host/agent-distro-start.ps1
+# Stopping this wsl.exe leaves the agent distro's sshd holding the port, so it's stopped there too, with each
+# session's own process (sshd-session), so sessions don't outlive the shares they work in.
+ExecStopPost=-@WSL@ -d @DISTRO@ -u root --exec pkill -x sshd
+ExecStopPost=-@WSL@ -d @DISTRO@ -u root --exec pkill -x sshd-session
+ExecStopPost=/usr/bin/pwsh -NoProfile -File /usr/local/lib/agent-host/agent-host-start.ps1 -Stop
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

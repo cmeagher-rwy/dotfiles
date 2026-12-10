@@ -81,9 +81,9 @@ Describe 'Get-ManagedFiles' {
   It 'real manifest covers every stow package file' {
     $repo = Resolve-Path "$PSScriptRoot/.."
     # sbx/ is mostly kits and recipes used in place; only the user defaults file is a dotfile. agent-host/ is scripts
-    # used in place, apart from the broker's systemd unit. Untracked files count too, so a new one is covered before
-    # it's committed.
-    $expected = git -C $repo ls-files --cached --others --exclude-standard bash git starship superfile herdr opencode claude sbx/.sbxenv.yaml agent-host/systemd |
+    # used in place, apart from the broker's user unit (agent-host.service beside it is installed by the set-up
+    # script). Untracked files count too, so a new one is covered before it's committed.
+    $expected = git -C $repo ls-files --cached --others --exclude-standard bash git starship superfile herdr opencode claude sbx/.sbxenv.yaml agent-host/systemd/.config |
       Where-Object { (Test-Path -LiteralPath (Join-Path $repo $_)) -and (Split-Path $_ -Leaf) -ne 'README.md' -and $_ -notlike 'claude/.claude/local-plugins/*' } |
       Sort-Object
     @(Get-ManagedFiles $repo).Source | Sort-Object | Should -Be $expected

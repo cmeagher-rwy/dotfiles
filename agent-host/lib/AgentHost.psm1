@@ -234,5 +234,22 @@ function ConvertFrom-Duration {
   if ($Matches[2] -eq 'm') { [timespan]::FromMinutes([int]$Matches[1]) } else { [timespan]::FromHours([int]$Matches[1]) }
 }
 
+# The folders the developer's Claude Code loads plugins from: -Value (their CLAUDE_CODE_PLUGIN_DIRS) when given,
+# else the variable in their settings.json's env. Claude Code separates them with : on Linux and expands a leading ~.
+function Get-ClaudePluginDirs {
+  [OutputType([string[]])]
+  param([Parameter(Mandatory)][string]$HomePath, [string]$Value = '')
+  if (-not $Value) {
+    $settings = "$HomePath/.claude/settings.json"
+    if (Test-Path -LiteralPath $settings) {
+      $json = Get-Content -Raw -LiteralPath $settings | ConvertFrom-Json -AsHashtable
+      if ($json.Contains('env') -and $json.env -is [System.Collections.IDictionary] -and $json.env.Contains('CLAUDE_CODE_PLUGIN_DIRS')) {
+        $Value = $json.env.CLAUDE_CODE_PLUGIN_DIRS
+      }
+    }
+  }
+  @("$Value".Split(':', [StringSplitOptions]::RemoveEmptyEntries) | ForEach-Object { $_ -replace '^~(?=/|$)', $HomePath })
+}
+
 Export-ModuleMember -Function Read-AgentHostConfig, Resolve-RealPath, Get-AgentLocation, Get-AgentUserName, Read-AgentClientList,
-  Get-AgentProjectList, Read-EnvFile, Split-HeaderReference, ConvertFrom-Duration
+  Get-AgentProjectList, Read-EnvFile, Split-HeaderReference, ConvertFrom-Duration, Get-ClaudePluginDirs

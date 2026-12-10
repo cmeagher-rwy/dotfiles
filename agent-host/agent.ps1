@@ -152,19 +152,6 @@ function Test-SubordinateIds {
   $problems.Count
 }
 
-function Get-PluginDirs {
-  $value = $env:CLAUDE_CODE_PLUGIN_DIRS
-  if (-not $value) {
-    $settings = "$env:HOME/.claude/settings.json"
-    if (Test-Path -LiteralPath $settings) {
-      $json = Get-Content -Raw -LiteralPath $settings | ConvertFrom-Json -AsHashtable
-      if ($json.Contains('env') -and $json.env.Contains('CLAUDE_CODE_PLUGIN_DIRS')) { $value = $json.env.CLAUDE_CODE_PLUGIN_DIRS }
-    }
-  }
-  # Claude Code separates the folders with : on Linux and expands a leading ~.
-  @("$value".Split(':', [StringSplitOptions]::RemoveEmptyEntries) | ForEach-Object { $_ -replace '^~(?=/|$)', $env:HOME })
-}
-
 function Invoke-Status {
   $config = Read-AgentHostConfig
   $script:warnings = 0
@@ -205,7 +192,7 @@ function Invoke-Status {
     }
   }
 
-  foreach ($dir in Get-PluginDirs) {
+  foreach ($dir in Get-ClaudePluginDirs -HomePath $env:HOME -Value $env:CLAUDE_CODE_PLUGIN_DIRS) {
     Report (@($config.shared) -contains $dir) "$dir is shared with the agent distro" "$dir (in CLAUDE_CODE_PLUGIN_DIRS) isn't shared with the agent distro; re-run the set-up script"
   }
   # The merged settings' hook commands name scripts in the developer's hooks folder, at its own path.
