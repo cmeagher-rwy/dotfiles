@@ -32,11 +32,19 @@ $wsl = if ($env:AGENT_WSL) { $env:AGENT_WSL } else { '/mnt/c/WINDOWS/system32/ws
 $env:WSL_UTF8 = '1'
 $stage = Get-AgentStagingPath
 
-# Runs a read-only command in the agent distro as root. --exec passes the arguments as they are, where wsl.exe would
-# otherwise join them into one shell command line.
+# How every command reaches the agent distro: as root, from / (wsl.exe would otherwise start in the current folder,
+# which has no path there, and say it failed to translate it), and with --exec, which passes the arguments as they
+# are, where wsl.exe would otherwise join them into one shell command line.
+function Get-DistroArguments {
+  param([string]$Distro)
+  @('-d', $Distro, '-u', 'root', '--cd', '/', '--exec')
+}
+
+# Runs a read-only command in the agent distro.
 function Invoke-InDistro {
   param([string]$Distro, [string[]]$Command)
-  & $wsl -d $Distro -u root --exec @Command 2>$null
+  $arguments = Get-DistroArguments $Distro
+  & $wsl @arguments @Command 2>$null
 }
 
 function Get-ExistingState {
@@ -104,7 +112,7 @@ function Invoke-SetupStep {
   $script = '{0}/steps/{1:d2}.sh' -f $stage, $Number
   Write-TextFile $script ($Step.Command + "`n")
   # pipefail: a failed download in 'curl … | bash' must fail the step, as Invoke-Step does in Debian.
-  Invoke-Step "$(ConvertTo-ShellArgument $wsl) -d $Distro -u root --exec bash -o pipefail $script"
+  Invoke-Step "$(ConvertTo-ShellArgument $wsl) $((Get-DistroArguments $Distro) -join ' ') bash -o pipefail $script"
 }
 
 try {

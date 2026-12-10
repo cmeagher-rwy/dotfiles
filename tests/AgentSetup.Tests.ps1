@@ -146,6 +146,15 @@ Describe 'setup.ps1' -Skip:$NotLinux {
     @($calls | Where-Object { $_ -notlike 'wsl.exe --list*' }) | Should -BeNullOrEmpty
   }
 
+  It 'runs its commands in the agents distro from /, as the current folder has no path there' {
+    New-Fake "$Bin/wsl.exe" "echo `"wsl.exe `$*`" >> '$Log'; [ `"`$1`" = '--list' ] && { echo Debian; echo agents; exit 0; }; exit 1"
+    $result = Invoke-Script "$script:AgentHost/setup.ps1" @('-OpPath', '/mnt/c/op.exe', '-WhatIf') -Environment $Environment
+    $result.ExitCode | Should -Be 0 -Because $result.Err
+    $inDistro = @(Get-Content $Log | Where-Object { $_ -like 'wsl.exe -d agents *' })
+    $inDistro | Should -Not -BeNullOrEmpty
+    $inDistro | Where-Object { $_ -notlike 'wsl.exe -d agents -u root --cd / --exec *' } | Should -BeNullOrEmpty
+  }
+
   It 'refuses without SUDO_USER' {
     $Environment.Remove('SUDO_USER')
     $result = Invoke-Script "$script:AgentHost/setup.ps1" @('-OpPath', '/mnt/c/op.exe', '-WhatIf') -Environment $Environment
@@ -156,8 +165,14 @@ Describe 'setup.ps1' -Skip:$NotLinux {
 }
 
 Describe 'agent-host-start.ps1' -Skip:$NotLinux {
+  BeforeEach {
+    # The machine's own mount table would hide binds the test expects, once agent-host.service has run there.
+    $script:MountInfo = Join-Path $TestDrive "mountinfo-$([guid]::NewGuid())"
+    New-Item -ItemType File -Path $MountInfo | Out-Null
+  }
+
   It 'with -WhatIf lists every folder, mode and bind on the fixture config' {
-    $result = Invoke-Script "$script:AgentHost/agent-host-start.ps1" @('-ConfigPath', $script:FixtureConfig, '-WhatIf')
+    $result = Invoke-Script "$script:AgentHost/agent-host-start.ps1" @('-ConfigPath', $script:FixtureConfig, '-MountInfoPath', $MountInfo, '-WhatIf')
     $result.ExitCode | Should -Be 0 -Because $result.Err
     $result.Out | Should -BeLike '*install -d -m 700 -o 1000 -g 1000 /mnt/wsl/agents*'
     foreach ($client in @(@{ Name = 'client-a'; Gid = 2001 }, @{ Name = 'client-b'; Gid = 2002 })) {
@@ -166,11 +181,21 @@ Describe 'agent-host-start.ps1' -Skip:$NotLinux {
     }
     foreach ($i in 0..2) { $result.Out | Should -BeLike "*mount --bind -o ro '*' '/mnt/wsl/agents/.shared/$i'*" }
   }
+
+  It 'leaves a bind that is already in place, so a restart doesn''t stack binds' {
+    Set-Content $MountInfo -Value '100 50 0:1 / /mnt/wsl/agents/client-a rw,relatime shared:1 - ext4 /dev/sdc rw'
+    $result = Invoke-Script "$script:AgentHost/agent-host-start.ps1" @('-ConfigPath', $script:FixtureConfig, '-MountInfoPath', $MountInfo, '-WhatIf')
+    $result.ExitCode | Should -Be 0 -Because $result.Err
+    $result.Out | Should -Not -BeLike "*'/mnt/wsl/agents/client-a'*"
+    $result.Out | Should -BeLike "*mount --bind '/home/<user>/projects/client-b' '/mnt/wsl/agents/client-b'*"
+  }
 }
 
 Describe 'agent-distro-start.ps1' -Skip:$NotLinux {
   It 'with -WhatIf maps each client''s uid from 1000, hides processes, and starts sshd' {
-    $result = Invoke-Script "$script:AgentHost/distro/agent-distro-start.ps1" @('-ConfigPath', $script:FixtureConfig, '-WhatIf')
+    $mountInfo = Join-Path $TestDrive "mountinfo-$([guid]::NewGuid())"
+    New-Item -ItemType File -Path $mountInfo | Out-Null
+    $result = Invoke-Script "$script:AgentHost/distro/agent-distro-start.ps1" @('-ConfigPath', $script:FixtureConfig, '-MountInfoPath', $mountInfo, '-WhatIf')
     $result.ExitCode | Should -Be 0 -Because $result.Err
     $result.Out | Should -BeLike "*mount --bind -o X-mount.idmap=b:1000:2001:1 '/mnt/wsl/agents/client-a' '/home/<user>/projects/client-a'*"
     $result.Out | Should -BeLike "*X-mount.idmap=b:1000:2002:1 '/mnt/wsl/agents/client-b' '/home/<user>/projects/client-b'*"

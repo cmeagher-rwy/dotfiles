@@ -3,7 +3,7 @@
 # other users' processes, binds each client's folder (id-mapped to its client user) and the read-only shares at the
 # developer's paths, then runs sshd in the foreground, which holds the distro open.
 [CmdletBinding(SupportsShouldProcess)]
-param([string]$ConfigPath = '/etc/agent-host/config.json')
+param([string]$ConfigPath = '/etc/agent-host/config.json', [string]$MountInfoPath = '/proc/self/mountinfo')
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
@@ -18,7 +18,7 @@ $config = Read-AgentHostConfig -Path $ConfigPath
 $agents = '/mnt/wsl/agents'
 # The developer's uid on disk, which each client's id map shows as that client user.
 $developer = 1000
-$mounted = @(Get-Content -LiteralPath '/proc/self/mountinfo' -ErrorAction SilentlyContinue | ForEach-Object { $_.Split(' ')[4] })
+$mounted = @(Get-Content -LiteralPath $MountInfoPath -ErrorAction SilentlyContinue | ForEach-Object { $_.Split(' ')[4] })
 
 # A share Debian didn't bind (its folder was missing) is skipped, so sshd still starts for the rest. Debian's binds
 # under /mnt/wsl may not be listed in this distro's mount table, so a folder with something in it counts as bound.

@@ -3,7 +3,7 @@
 # it reaches (each client's folder bound under /mnt/wsl/agents, the read-only shares, and each client's broker
 # folder); with -Stop, after the unit stops, removes the binds.
 [CmdletBinding(SupportsShouldProcess)]
-param([string]$ConfigPath = '/etc/agent-host/config.json', [switch]$Stop)
+param([string]$ConfigPath = '/etc/agent-host/config.json', [switch]$Stop, [string]$MountInfoPath = '/proc/self/mountinfo')
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
@@ -18,7 +18,7 @@ $agents = '/mnt/wsl/agents'
 $broker = '/mnt/wsl/agent-broker'
 # The developer owns the shared files; the agent distro's id map turns this uid into each client user's.
 $developer = 1000
-$mounted = @(Get-Content -LiteralPath '/proc/self/mountinfo' -ErrorAction SilentlyContinue | ForEach-Object { $_.Split(' ')[4] })
+$mounted = @(Get-Content -LiteralPath $MountInfoPath -ErrorAction SilentlyContinue | ForEach-Object { $_.Split(' ')[4] })
 
 $binds = @(
   foreach ($client in @($config.clients)) {
