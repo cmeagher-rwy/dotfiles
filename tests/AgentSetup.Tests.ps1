@@ -136,8 +136,12 @@ Describe 'setup.ps1' -Skip:$NotLinux {
     $result.ExitCode | Should -Be 0 -Because $result.Err
     $result.Out | Should -BeLike '*create the agents distro*'
     $result.Out | Should -BeLike '*set up agent-client-a*'
+    $result.Out | Should -BeLike '*Dry-run mode — no changes will be made*'
+    $result.Out | Should -Not -BeLike '*set-up done*'
     $result.Out | Should -BeLike '*/.claude/hooks doesn''t exist, so it isn''t shared*'
     $result.Out | Should -Not -BeLike '*/.local/share/fnm doesn''t exist*'
+    $result.Out | Should -Match 'shared read-only with the client users:\s+\S+/home/dev/\.local/share/fnm\s'
+    $result.Out | Should -Match 'client-a: \S+/home/dev/projects/client-a, read-write, as agent-client-a \(uid 2001\)'
     $calls = @(if (Test-Path $Log) { Get-Content $Log })
     @($calls | Where-Object { $_ -notlike 'wsl.exe --list*' }) | Should -BeNullOrEmpty
   }

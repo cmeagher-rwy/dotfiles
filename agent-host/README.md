@@ -43,6 +43,7 @@ A project that runs Supabase needs `[analytics] enabled = false` in its `supabas
 - **A new client, or a new folder in `CLAUDE_CODE_PLUGIN_DIRS`:** add it (to the clients file, or to your settings), then run the set-up again. It adds only what's missing.
 - **A change to these scripts in the repo, or to `op.exe`'s path:** run the set-up again; each run copies the scripts, the unit, the broker's `op.exe` path and the agent distro's host key into place. The broker runs from the repo, so `systemctl --user restart agent-broker` picks up its changes.
 - Each set-up run restarts `agent-host.service`, which ends running agent sessions.
+- Each run, `-WhatIf` included, lists the client folders with their users and uids, and the folders shared read-only with every client user.
 - A shared folder that doesn't exist (e.g. no `~/.claude/hooks`) is left out, and the set-up says so; create it and run the set-up again to share it.
 
 ## Undo

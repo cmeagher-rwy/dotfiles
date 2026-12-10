@@ -24,6 +24,7 @@ Import-Module (Join-Path $PSScriptRoot 'lib/AgentHost.psm1')
 Import-Module (Join-Path $PSScriptRoot 'lib/AgentSetup.psm1')
 Set-DryRun ([bool]$WhatIfPreference)
 $WhatIfPreference = $false
+if (Test-DryRun) { Write-Host "`e[0;34mDry-run mode — no changes will be made`e[0m" }
 
 # AGENT_WSL stands in for wsl.exe in the tests; WSL mounts Windows' own copy here.
 $wsl = if ($env:AGENT_WSL) { $env:AGENT_WSL } else { '/mnt/c/WINDOWS/system32/wsl.exe' }
@@ -142,10 +143,18 @@ try {
     -UsedIds (@($existing.UsedIds) + $debianIds) -Shared $shared
   $steps = @(Get-AgentSetupSteps -Config $config -Existing $existing -Wsl $wsl)
 
+  Write-Status 'client folders:'
+  foreach ($client in $config.clients) {
+    Write-Host "    $($client.name): $homePath/projects/$($client.name), read-write, as $($client.user) (uid $($client.uid))"
+  }
+  Write-Status 'shared read-only with the client users:'
+  if ($config.shared.Count -eq 0) { Write-Host '    nothing' }
+  foreach ($path in $config.shared) { Write-Host "    $path" }
+
   Write-Status "staging files in $stage"
   Write-Staging $config (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
   for ($i = 0; $i -lt $steps.Count; $i++) { Invoke-SetupStep $steps[$i] ($i + 1) $distro }
-  Write-Ok 'agent set-up done; run agent status to check it'
+  if (-not (Test-DryRun)) { Write-Ok 'agent set-up done; run agent status to check it' }
 } catch {
   Write-StopReason $_
   exit 1
